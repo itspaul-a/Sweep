@@ -199,17 +199,22 @@ local function SetActiveTab(f, tabKey)
     if tabKey == "history" then
         f.clearBtn.label:SetText("Clear Log")
         f.clearBtn:Show()
+        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "best" then
         f.clearBtn.label:SetText("Reset Stats")
         f.clearBtn:Show()
+        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "gold" then
         f.clearBtn.label:SetText("Reset Gold")
         f.clearBtn:Show()
+        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "chart" then
         f.clearBtn.label:SetText("Clear Chart")
         f.clearBtn:Show()
+        if f.botDiv then f.botDiv:Show() end
     else
         f.clearBtn:Hide()
+        if f.botDiv then f.botDiv:Hide() end
     end
 
     P.RefreshLedger()
@@ -1182,7 +1187,7 @@ function P.ToggleLedger(anchor)
 
     if not ledgerFrame then
         local f = CreateFrame("Frame", "SweepLedgerFrame", UIParent, "BackdropTemplate")
-        f:SetSize(560, 412)
+        f:SetSize(560, 440)
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -1205,8 +1210,13 @@ function P.ToggleLedger(anchor)
         closeBtn:SetPoint("TOPRIGHT", -12, -12)
         closeBtn:SetScript("OnClick", function() f:Hide() end)
 
-        local clearBtn = T.CreateButton(f, "Clear Log", 72, 20, "red")
-        clearBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+        local botDiv = T.CreateDivider(f, false, 1)
+        botDiv:SetPoint("BOTTOMLEFT", 14, 38)
+        botDiv:SetPoint("BOTTOMRIGHT", -14, 38)
+        f.botDiv = botDiv
+
+        local clearBtn = T.CreateButton(f, "Clear Log", 80, 20, "red")
+        clearBtn:SetPoint("BOTTOMLEFT", 14, 12)
         clearBtn:SetScript("OnClick", function()
             if f.activeTab == "best" then
                 C.ClearTimeStats()
@@ -2246,7 +2256,7 @@ local function AcquirePopoutWindow()
 
     popoutCounter = popoutCounter + 1
     local w = CreateFrame("Frame", "SweepChartPopout" .. popoutCounter, UIParent, "BackdropTemplate")
-    w:SetSize(556, 378)
+    w:SetSize(556, 406)
     w:SetFrameStrata("DIALOG")
     w:SetMovable(true)
     w:EnableMouse(true)
@@ -2264,21 +2274,12 @@ local function AcquirePopoutWindow()
 
     local title = T.CreateText(w, 12, { 1.00, 0.84, 0.36, 1 }, "LEFT", "MIDDLE")
     title:SetPoint("TOPLEFT", 16, -15)
-    title:SetWidth(275)
+    title:SetWidth(320)
     w.title = title
 
     local closeBtn = T.CreateButton(w, "X", 22, 20, "default")
     closeBtn:SetPoint("TOPRIGHT", -12, -12)
     closeBtn:SetScript("OnClick", function() w:Hide() end)
-
-    local clearBtn = T.CreateButton(w, "Clear", 50, 20, "red")
-    clearBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
-    clearBtn:SetScript("OnClick", function()
-        if w.chartItemID then
-            C.ClearPriceCandles(w.chartItemID)
-            P.RefreshLedger()
-        end
-    end)
 
     w.tfBtns = {}
     local tfs = { "15M", "1H", "4H", "1D" }
@@ -2287,7 +2288,7 @@ local function AcquirePopoutWindow()
         local tf = tfs[i]
         local b = T.CreateToggleButton(w, tf, 34, 20)
         if not prevTf then
-            b:SetPoint("RIGHT", clearBtn, "LEFT", -8, 0)
+            b:SetPoint("RIGHT", closeBtn, "LEFT", -12, 0)
         else
             b:SetPoint("RIGHT", prevTf, "LEFT", -3, 0)
         end
@@ -2307,6 +2308,19 @@ local function AcquirePopoutWindow()
     w.renderChart = function()
         RenderChartPanel(w.chartPanel, w)
     end
+
+    local botDiv = T.CreateDivider(w, false, 1)
+    botDiv:SetPoint("BOTTOMLEFT", 14, 38)
+    botDiv:SetPoint("BOTTOMRIGHT", -14, 38)
+
+    local clearBtn = T.CreateButton(w, "Clear Chart", 74, 20, "red")
+    clearBtn:SetPoint("BOTTOMLEFT", 12, 12)
+    clearBtn:SetScript("OnClick", function()
+        if w.chartItemID then
+            C.ClearPriceCandles(w.chartItemID)
+            P.RefreshLedger()
+        end
+    end)
 
     popoutWindows[#popoutWindows + 1] = w
     return w

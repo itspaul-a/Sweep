@@ -13,6 +13,7 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
   - Auto-scales the Y-axis to include `Avg Sell` and resolves vertical tag overlaps cleanly across all three pills (`F`, `M`, `S`).
   - Shows **`vs Avg Sell`** in candle hover tooltips, **`Sell`** in the legend, and **`Sell: <price> (x<qty>)`** in the chart footer strip.
 - **Cleanup:** Removed duplicated init blocks previously inside `EnsureDayBucket` and `RecordPriceSample` in `Core/Config.lua`.
+- **Safer button placement (`UI/Popups.lua`):** Moved `Clear Log` / `Reset Stats` / `Reset Gold` / `Clear Chart` in the Ledger and `Clear Chart` in pop-out chart windows from next to the top-right `X` close button down to a dedicated bottom-left footer bar.
 
 ---
 
