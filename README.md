@@ -32,7 +32,7 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
 2. **Hit:** When total quantity priced `<= Max` meets your **Min trigger qty**, Sweep plays a ping, logs `HIT sweep: ...` in the **LIVE FEED**, and highlights the top action button (`GET PRICE: ...`).
 3. **Tap 1 — Get Price:** Click the action button (or press your keybind) to call `C_AuctionHouse.StartCommoditiesPurchase`. The button shows `Getting price...`.
    - **Safety guard:** When the server returns the real copper-precision price, Sweep verifies that it is still `<= Max` and within your gold. If the price jumped or sold out, it **auto-cancels**, logs `GONE`, and resumes scanning.
-4. **Tap 2 — Buy:** If the quote passes the check, the button turns green (`BUY ...`). Click or press again to call `C_AuctionHouse.ConfirmCommoditiesPurchase`. Successful buys are logged in the **LIVE FEED** and saved to the **LEDGER** with estimated profit vs. Floor.
+4. **Tap 2 — Buy:** If the quote passes the check, the button turns green (`BUY ...`). If the quoted total rose above the scan total (while still `<= Max`), `[!]` is shown so you can double-check before confirming. Click or press again to call `C_AuctionHouse.ConfirmCommoditiesPurchase`. Successful buys are logged in the **LIVE FEED** and saved to the **LEDGER** with estimated net profit vs. Floor (after the 5% AH cut). Unclicked `HIT` and `CONFIRM` prompts auto-expire after 20s and resume scanning.
 
 ## Controls & Modes
 
@@ -44,12 +44,12 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
 - **AUTO-SCAN:** Continuously rotates through enabled watchlist items.
 - **SKIP SCAN:** While idle, pressing Action jumps straight to a `StartCommoditiesPurchase` quote on the selected item without waiting for a browse scan.
 - **LOCK ON:** Keeps re-scanning the item you just hit (up to `LOCKED x/8`) so you can catch follow-up cheap listings before rotating away.
-- **POST:** Switches the console to scan your bags for watched items and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus undercut, or Floor).
+- **POST:** Switches the console to scan your bags for unlocked, non-bound watched commodities and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus **Cut**, clamped to your **Post floor %**, or Floor). Includes a **Cut** (undercut) input, **12h/24h/48h** duration toggle, and per-item **Scan** button. Posts are logged to the Feed/Ledger once `AUCTION_HOUSE_AUCTION_CREATED` confirms them.
 - **LEDGER:** Opens your persistent buy/post history with totals and estimated profit (`SweepDB`).
 
 ## Reading the Console
 
-- **Bar charts:** Gray (no deal), green (`HIT`), yellow (`NEAR`, within 5% above Max), orange (`CLOSE`, within 10% above Max). Top caps mark `HIT` (magenta), `BUY` (cyan), or `LOST`/`GONE` (red).
+- **Bar charts:** Gray (no deal), green (`HIT`), yellow (`NEAR`, within 5% above Max), orange (`CLOSE`, within 10% above Max). Top caps mark `HIT` (gold), `BUY` (teal/cyan), or `LOST`/`GONE` (red).
 - **Live Feed (newest on top):**
   - `HIT` — deal found under Max
   - `BUY` — purchase succeeded

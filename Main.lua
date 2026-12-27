@@ -49,6 +49,9 @@ local EVENTS = {
     "COMMODITY_PRICE_UNAVAILABLE",
     "COMMODITY_PURCHASE_SUCCEEDED",
     "COMMODITY_PURCHASE_FAILED",
+    "AUCTION_HOUSE_AUCTION_CREATED",
+    "AUCTION_HOUSE_SHOW_ERROR",
+    "BAG_UPDATE_DELAYED",
     "GET_ITEM_INFO_RECEIVED",
 }
 
@@ -97,6 +100,15 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
 
     elseif event == "COMMODITY_PURCHASE_FAILED" then
         E.OnCommodityPurchaseFailed()
+
+    elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
+        E.OnAuctionCreated()
+
+    elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+        E.OnAuctionHouseError()
+
+    elseif event == "BAG_UPDATE_DELAYED" then
+        E.MarkBagsDirty()
 
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if arg1 and arg2 and C.db then

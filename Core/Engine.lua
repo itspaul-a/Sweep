@@ -18,7 +18,11 @@ E.STATE_BUYING        = "BUYING"
 E.state = E.STATE_IDLE
 E.ahOpen = false
 E.throttleReady = true
-E.pending = nil          -- { itemID, name, qty, unitPrice, totalPrice, maxUnitPrice, floor, source, isSkipScan, confirmedUnit, confirmedTotal }
+E.pending = nil          -- { itemID, name, qty, unitPrice, avgPrice, totalPrice, maxUnitPrice, floor, tag, isSkipScan, confirmedUnit, confirmedTotal, priceIncreased }
+E.lastTimedOutPending = nil -- { pending, at } briefly retained in case a lagged purchase still succeeds
+E.pendingPost = nil      -- { itemID, name, qty, unitPrice, totalPrice, floor, tag, sentAt, needsConfirm }
+E.bagsDirty = true
+E.bagPostCache = nil
 E.lockItemID = nil
 E.lockAttempts = 0
 E.scanIndex = 0
@@ -68,7 +72,15 @@ function E.Subscribe(cb)
 end
 
 function E.Notify()
+    E.bagsDirty = true
     FireUpdate()
+end
+
+function E.MarkBagsDirty()
+    E.bagsDirty = true
+    if C.db and C.db.modes and C.db.modes.post then
+        E.dirty = true
+    end
 end
 
 function E.GetItemState(itemID)
@@ -240,6 +252,7 @@ end
 
 function E.OnAuctionHouseShow()
     E.ahOpen = true
+    E.bagsDirty = true
     if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady then
         E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
     else
@@ -253,8 +266,15 @@ function E.OnAuctionHouseShow()
 end
 
 function E.OnAuctionHouseClosed()
+    if E.state == E.STATE_GETTING_PRICE or E.state == E.STATE_CONFIRM_READY then
+        if C_AuctionHouse and C_AuctionHouse.CancelCommoditiesPurchase then
+            pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+        end
+    end
     E.ahOpen = false
     E.pending = nil
+    E.lastTimedOutPending = nil
+    E.pendingPost = nil
     E.searchItemID = nil
     E.searchStartedAt = nil
     E.priceStartedAt = nil
@@ -280,6 +300,9 @@ function E.SetMode(modeKey, value)
         E.lockItemID = nil
         E.lockAttempts = 0
     end
+    if modeKey == "post" and value then
+        E.bagsDirty = true
+    end
     if modeKey == "autoScan" and value and E.ahOpen and E.state == E.STATE_IDLE then
         E.statusText = "Auto-scanning watchlist..."
     elseif modeKey == "autoScan" and not value and E.state == E.STATE_IDLE then
@@ -299,8 +322,9 @@ function E.Release()
             pcall(C_AuctionHouse.CancelCommoditiesPurchase)
         end
     end
-    local prevName = E.pending and E.pending.name or nil
+    local prevName = E.pending and E.pending.name or (E.pendingPost and E.pendingPost.name) or nil
     E.pending = nil
+    E.pendingPost = nil
     E.lockItemID = nil
     E.lockAttempts = 0
     E.searchItemID = nil
@@ -383,18 +407,36 @@ function E.ProcessSearchResults(itemID, results)
     E.searchStartedAt = nil
     E.searchItemID = nil
 
-    -- Update observed floor if no manual/external floor is set
+    -- Guarantee ascending price order even if Enum.AuctionHouseSortOrder.Price was unavailable
+    if #results > 1 then
+        local sorted = {}
+        for i = 1, #results do sorted[i] = results[i] end
+        table.sort(sorted, function(a, b)
+            return (tonumber(a.unitPrice or a.price) or 0) < (tonumber(b.unitPrice or b.price) or 0)
+        end)
+        results = sorted
+    end
+
+    -- Update observed floor if no manual/external floor is set (smoothed median, outlier-clamped)
     local floor, floorSrc = C.ComputeFloor(entry, st)
     if (#results > 0) and (floorSrc == "none" or floorSrc == "seen") then
-        -- Use median-ish unit price from current scan as rough fallback floor
-        local running, target = 0, 0
-        for _, r in ipairs(results) do target = target + (r.quantity or 0) end
-        target = math.max(1, math.floor(target * 0.25))
+        local totalUnits, running, samplePrice = 0, 0, 0
+        for _, r in ipairs(results) do totalUnits = totalUnits + (tonumber(r.quantity) or 0) end
+        local target = math.max(1, math.floor(totalUnits * 0.50))
         for _, r in ipairs(results) do
-            running = running + (r.quantity or 0)
-            if running >= target and (r.unitPrice or 0) > 0 then
-                st.observedFloor = r.unitPrice
+            running = running + (tonumber(r.quantity) or 0)
+            local p = tonumber(r.unitPrice or r.price) or 0
+            if running >= target and p > 0 then
+                samplePrice = p
                 break
+            end
+        end
+        if samplePrice > 0 then
+            if st.observedFloor and st.observedFloor > 0 then
+                local clamped = math.max(st.observedFloor * 0.5, math.min(st.observedFloor * 2.0, samplePrice))
+                st.observedFloor = math.floor(st.observedFloor * 0.75 + clamped * 0.25 + 0.5)
+            else
+                st.observedFloor = samplePrice
             end
         end
     end
@@ -416,7 +458,14 @@ function E.ProcessSearchResults(itemID, results)
     local nearLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.nearPct / 100)) + 0.5) or 0
     local closeLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.closePct / 100)) + 0.5) or 0
 
-    if maxPrice > 0 and eval.underMaxQty >= minQty and eval.sweepQty > 0 then
+    if C.db.modes.post then
+        -- In POST mode, refresh pricing data silently without triggering a buy HIT
+        st.lastStatus = st.lastStatus or "NONE"
+        PushHistory(st, (maxPrice > 0 and eval.underMaxQty >= minQty) and "hit" or "none", false, 0.50)
+        E.bagsDirty = true
+        SetState(E.STATE_IDLE, string.format("Refreshed %s: %s",
+            entry.name, eval.lowestPrice > 0 and U.FormatMoneyShort(eval.lowestPrice) or "none"))
+    elseif maxPrice > 0 and eval.underMaxQty >= minQty and eval.sweepQty > 0 then
         -- HIT!
         E.session.hits = E.session.hits + 1
         st.lastHitAt = now
@@ -496,12 +545,13 @@ end
 
 function E.OnCommoditySearchResultsUpdated(itemID)
     if not itemID or not C_AuctionHouse then return end
-    -- Only process if we requested this item (or it's on our watchlist and we're scanning)
-    local entry = C.GetItemEntry(itemID)
-    if not entry then return end
-    if E.searchItemID and E.searchItemID ~= itemID then
+    -- Strictly require an active scan for this exact item so late/manual AH browse
+    -- results can never hijack an in-progress HIT or purchase confirmation.
+    if E.state ~= E.STATE_SCANNING or E.searchItemID ~= itemID then
         return
     end
+    local entry = C.GetItemEntry(itemID)
+    if not entry then return end
 
     local results = {}
     local num = C_AuctionHouse.GetNumCommoditySearchResults and C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0
@@ -536,26 +586,45 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
     local st = E.GetItemState(p.itemID)
 
     -- WoW Forever uses copper precision (no rounding to 100c)
-    local effectiveUnit = (totalPrice and p.qty > 0) and math.ceil(totalPrice / p.qty) or unitPrice or 0
-    local effectiveTotal = totalPrice or (effectiveUnit * p.qty)
+    local rawUnit = tonumber(unitPrice) or 0
+    local rawTotal = tonumber(totalPrice) or 0
+    local effectiveTotal = rawTotal > 0 and rawTotal or (rawUnit * p.qty)
+    local effectiveUnit = (effectiveTotal > 0 and p.qty > 0) and math.ceil(effectiveTotal / p.qty) or rawUnit
     local money = GetMoney and GetMoney() or math.huge
 
-    if effectiveUnit <= p.maxUnitPrice and effectiveTotal <= money then
+    local validQuote = effectiveUnit > 0 and effectiveTotal > 0
+    local unitWithinMax = effectiveUnit <= p.maxUnitPrice and (rawUnit <= 0 or rawUnit <= p.maxUnitPrice)
+    local totalWithinMax = effectiveTotal <= (p.maxUnitPrice * p.qty)
+
+    if validQuote and unitWithinMax and totalWithinMax and effectiveTotal <= money then
         p.confirmedUnit = effectiveUnit
         p.confirmedTotal = effectiveTotal
+        p.priceIncreased = (not p.isSkipScan and p.totalPrice and p.totalPrice > 0 and effectiveTotal > p.totalPrice) or false
         if p.isSkipScan then
             E.AddFeed("HIT", string.format("%s %d at avg %s (no scan)",
                 p.name, p.qty, U.FormatMoneyShort(effectiveUnit)))
         end
+        local deltaWarn = ""
+        if p.priceIncreased then
+            deltaWarn = string.format(" [+%s vs scan]", U.FormatMoneyShort(effectiveTotal - p.totalPrice))
+        end
         SetState(E.STATE_CONFIRM_READY,
-            string.format("CONFIRM %d x %s — %s (%s ea)",
-                p.qty, p.name, U.FormatMoneyShort(effectiveTotal), U.FormatMoneyShort(effectiveUnit)))
+            string.format("CONFIRM %d x %s — %s (%s ea)%s",
+                p.qty, p.name, U.FormatMoneyShort(effectiveTotal), U.FormatMoneyShort(effectiveUnit), deltaWarn))
     else
-        -- Price moved above max or we can't afford it: cancel immediately
+        -- Price moved above max, invalid quote, or we can't afford it: cancel immediately
         if C_AuctionHouse and C_AuctionHouse.CancelCommoditiesPurchase then
             pcall(C_AuctionHouse.CancelCommoditiesPurchase)
         end
-        local reason = effectiveTotal > money and "not enough gold" or ("price jumped to " .. U.FormatMoneyShort(effectiveUnit))
+        local reason
+        if not validQuote then
+            reason = "invalid price quote"
+        elseif effectiveTotal > money then
+            reason = "not enough gold"
+        else
+            local badUnit = (rawUnit > p.maxUnitPrice) and rawUnit or effectiveUnit
+            reason = "price jumped to " .. U.FormatMoneyShort(badUnit)
+        end
         E.session.losts = E.session.losts + 1
         st.lastLostAt = now
         st.lastStatus = "LOST"
@@ -563,6 +632,13 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
         MarkLastBarCap(st, "lost")
         E.AddFeed("GONE", string.format("%s gone before the price came back (%s)",
             p.name, U.FormatMoneyShort(effectiveUnit > 0 and effectiveUnit or (entry and st.lastLow or 0))))
+        if C.db.modes.lockOn and E.lockItemID == p.itemID then
+            E.lockAttempts = E.lockAttempts + 1
+            if E.lockAttempts >= (C.db.defaults.lockMaxAttempts or 8) then
+                E.lockItemID = nil
+                E.lockAttempts = 0
+            end
+        end
         E.pending = nil
         SetState(E.STATE_IDLE, "Skipped — " .. reason .. ".")
     end
@@ -584,6 +660,13 @@ function E.OnCommodityPriceUnavailable()
     MarkLastBarCap(st, "lost")
     E.AddFeed("GONE", string.format("%s gone before the price came back (%s)",
         p.name, U.FormatMoneyShort(st.lastLow or p.unitPrice or 0)))
+    if C.db.modes.lockOn and E.lockItemID == p.itemID then
+        E.lockAttempts = E.lockAttempts + 1
+        if E.lockAttempts >= (C.db.defaults.lockMaxAttempts or 8) then
+            E.lockItemID = nil
+            E.lockAttempts = 0
+        end
+    end
     E.priceStartedAt = nil
     E.pending = nil
     SetState(E.STATE_IDLE, p.name .. " unavailable — resuming scan.")
@@ -591,24 +674,32 @@ function E.OnCommodityPriceUnavailable()
 end
 
 function E.OnCommodityPurchaseSucceeded()
-    if not E.pending then
-        SetState(E.STATE_IDLE, "Purchase succeeded.")
-        FireUpdate()
+    local now = U.Now()
+    local p = E.pending
+    if not p and E.lastTimedOutPending and (now - E.lastTimedOutPending.at) <= 15 then
+        p = E.lastTimedOutPending.pending
+    end
+    E.lastTimedOutPending = nil
+
+    if not p then
+        if E.state == E.STATE_BUYING then
+            SetState(E.STATE_IDLE, "Purchase succeeded.")
+            FireUpdate()
+        end
         return
     end
-    local now = U.Now()
     if E.buyStartedAt then
         local elapsedMs = math.max(1, math.floor((now - E.buyStartedAt) * 1000 + 0.5))
         E.session.buyMs, E.session.buyCount = RollAvg(E.session.buyMs, E.session.buyCount, elapsedMs)
     end
     E.buyStartedAt = nil
 
-    local p = E.pending
     local st = E.GetItemState(p.itemID)
     local paid = p.confirmedTotal or p.totalPrice or 0
     local unit = p.confirmedUnit or (p.qty > 0 and math.ceil(paid / p.qty) or 0)
     local floor = p.floor or 0
-    local estVal = floor > 0 and (floor * p.qty) or paid
+    -- Account for standard 5% AH cut when estimating resale profit against Floor
+    local estVal = floor > 0 and math.floor(floor * p.qty * 0.95 + 0.5) or paid
     local profit = estVal - paid
 
     E.session.boughtQty = E.session.boughtQty + p.qty
@@ -645,6 +736,7 @@ function E.OnCommodityPurchaseSucceeded()
         end
     end
 
+    E.bagsDirty = true
     E.pending = nil
     SetState(E.STATE_IDLE, string.format("Bought %d x %s for %s!", p.qty, p.name, U.FormatMoneyShort(paid)))
     PlayFeedbackSound("buy")
@@ -653,8 +745,10 @@ end
 
 function E.OnCommodityPurchaseFailed()
     if not E.pending then
-        SetState(E.STATE_IDLE, "Purchase failed.")
-        FireUpdate()
+        if E.state == E.STATE_BUYING then
+            SetState(E.STATE_IDLE, "Purchase failed.")
+            FireUpdate()
+        end
         return
     end
     local now = U.Now()
@@ -666,6 +760,13 @@ function E.OnCommodityPurchaseFailed()
     st.lastStatusAt = now
     MarkLastBarCap(st, "lost")
     E.AddFeed("LOST", string.format("%s beaten to %d", p.name, p.qty))
+    if C.db.modes.lockOn and E.lockItemID == p.itemID then
+        E.lockAttempts = E.lockAttempts + 1
+        if E.lockAttempts >= (C.db.defaults.lockMaxAttempts or 8) then
+            E.lockItemID = nil
+            E.lockAttempts = 0
+        end
+    end
     E.buyStartedAt = nil
     E.pending = nil
     SetState(E.STATE_IDLE, string.format("Beaten to %d x %s.", p.qty, p.name))
@@ -794,16 +895,62 @@ function E.Tick()
     if not E.ahOpen or not C.db then return end
     local now = U.Now()
 
-    -- Safety timeouts so state machine never wedges on dropped events
+    -- Expire retained timed-out purchase context after 15s
+    if E.lastTimedOutPending and (now - E.lastTimedOutPending.at) > 15 then
+        E.lastTimedOutPending = nil
+    end
+
+    -- Clear pendingPost if server never responds (or user dismissed a confirm dialog)
+    if E.pendingPost then
+        local postTimeout = E.pendingPost.needsConfirm and 30.0 or 8.0
+        if (now - E.pendingPost.sentAt) > postTimeout then
+            local name = E.pendingPost.name or ("Item #" .. tostring(E.pendingPost.itemID))
+            E.pendingPost = nil
+            E.bagsDirty = true
+            SetState(E.state, "Post timed out for " .. name .. " — check Auctions tab.")
+            FireUpdate()
+        end
+    end
+
+    -- Safety timeouts so state machine never wedges on dropped events or AFK hits
+    local hitTimeout = tonumber(C.db.defaults.hitTimeout) or 20
+    local confirmTimeout = tonumber(C.db.defaults.confirmTimeout) or 20
     if E.state == E.STATE_SCANNING and (now - E.stateEnteredAt) > 5.0 then
         E.searchItemID = nil
         E.searchStartedAt = nil
         SetState(E.STATE_IDLE, "Scan timed out — retrying...")
         FireUpdate()
+        return
     elseif E.state == E.STATE_GETTING_PRICE and (now - E.stateEnteredAt) > 6.0 then
         E.OnCommodityPriceUnavailable()
+        return
     elseif E.state == E.STATE_BUYING and (now - E.stateEnteredAt) > 8.0 then
-        E.OnCommodityPurchaseFailed()
+        -- Retain pending briefly in case a lagged purchase succeeds right after timeout
+        local p = E.pending
+        if p then
+            E.lastTimedOutPending = { pending = p, at = now }
+            E.AddFeed("GONE", string.format("%s buy timed out — check bags/mail", p.name))
+        end
+        E.buyStartedAt = nil
+        E.pending = nil
+        SetState(E.STATE_IDLE, "Purchase timed out — check bags/mail.")
+        FireUpdate()
+        return
+    elseif E.state == E.STATE_HIT_READY and hitTimeout > 0 and (now - E.stateEnteredAt) > hitTimeout then
+        local p = E.pending
+        E.pending = nil
+        SetState(E.STATE_IDLE, (p and p.name or "HIT") .. " expired — resuming scan.")
+        FireUpdate()
+        return
+    elseif E.state == E.STATE_CONFIRM_READY and confirmTimeout > 0 and (now - E.stateEnteredAt) > confirmTimeout then
+        if C_AuctionHouse and C_AuctionHouse.CancelCommoditiesPurchase then
+            pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+        end
+        local p = E.pending
+        E.pending = nil
+        SetState(E.STATE_IDLE, (p and p.name or "Quote") .. " expired — resuming scan.")
+        FireUpdate()
+        return
     end
 
     if E.state == E.STATE_IDLE and C.db.modes.autoScan and not C.db.modes.post then
@@ -814,8 +961,12 @@ function E.Tick()
     end
 end
 
--- Bag scanner for POST tab
-function E.GetBagPostCandidates()
+-- Bag scanner for POST tab (cached; refreshed when E.bagsDirty is set)
+function E.GetBagPostCandidates(forceRefresh)
+    if not forceRefresh and not E.bagsDirty and E.bagPostCache then
+        return E.bagPostCache
+    end
+
     local items = {}
     local byID = {}
     if not C.db then return items end
@@ -827,60 +978,98 @@ function E.GetBagPostCandidates()
     for bag = 0, 4 do
         local numSlots = getNumSlots(bag) or 0
         for slot = 1, numSlots do
-            local itemID, stackCount
+            local itemID, stackCount, isBound, isLocked
             if getItemInfo then
                 local info = getItemInfo(bag, slot)
                 if info then
                     itemID = info.itemID
                     stackCount = info.stackCount or 1
+                    isBound = info.isBound
+                    isLocked = info.isLocked
                 end
             elseif GetContainerItemInfo then
-                local _, count, _, _, _, _, _, _, _, id = GetContainerItemInfo(bag, slot)
+                local _, count, locked, _, _, _, _, _, _, id = GetContainerItemInfo(bag, slot)
                 itemID = id
                 stackCount = count or 1
+                isLocked = locked
             end
-            if itemID then
+            if itemID and not isBound and not isLocked then
                 local entry = C.GetItemEntry(itemID)
                 if entry then
-                    local rec = byID[itemID]
-                    if not rec then
-                        local st = E.GetItemState(itemID)
-                        local maxPrice, floor = C.ComputeMaxPrice(entry, st)
-                        local postPrice = floor
-                        if st.lastLow and st.lastLow > 0 then
-                            local undercut = tonumber(C.db.defaults.postUndercut) or 0
-                            postPrice = math.max(1, st.lastLow - undercut)
-                            local minFloor = math.floor(floor * ((entry.postFloorPct or 100) / 100) * 0.85)
-                            if postPrice < minFloor and floor > 0 then
-                                postPrice = floor
-                            end
+                    local itemMeta = U.GetItemInfoSafe(itemID)
+                    local isCommodity = (not itemMeta) or itemMeta.isCommodity
+                    local boundByLoc = false
+                    if ItemLocation and ItemLocation.CreateFromBagAndSlot and C_Item and C_Item.IsBound then
+                        local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+                        if loc and C_Item.IsBound(loc) then
+                            boundByLoc = true
                         end
-                        rec = {
-                            itemID = itemID,
-                            name = entry.name,
-                            icon = entry.icon,
-                            tag = entry.tag,
-                            qty = 0,
-                            bag = bag,
-                            slot = slot,
-                            postPrice = postPrice,
-                            floor = floor,
-                            maxPrice = maxPrice,
-                        }
-                        byID[itemID] = rec
-                        items[#items + 1] = rec
                     end
-                    rec.qty = rec.qty + stackCount
+                    if isCommodity and not boundByLoc then
+                        local rec = byID[itemID]
+                        if not rec then
+                            local st = E.GetItemState(itemID)
+                            local maxPrice, floor, floorSrc = C.ComputeMaxPrice(entry, st)
+                            local postPrice = floor
+                            local priceSource = floor > 0 and ("floor" .. (floorSrc ~= "manual" and floorSrc ~= "none" and ("/" .. floorSrc) or "")) or "none"
+                            local clampedToFloor = false
+                            if st.lastLow and st.lastLow > 0 then
+                                local undercut = tonumber(C.db.defaults.postUndercut) or 0
+                                postPrice = math.max(1, st.lastLow - undercut)
+                                priceSource = "low"
+                                if floor > 0 then
+                                    local minFloor = math.floor(floor * ((entry.postFloorPct or 100) / 100) + 0.5)
+                                    if postPrice < minFloor then
+                                        postPrice = minFloor
+                                        priceSource = "floor"
+                                        clampedToFloor = true
+                                    end
+                                end
+                            end
+                            rec = {
+                                itemID = itemID,
+                                name = entry.name,
+                                icon = entry.icon or (itemMeta and itemMeta.texture),
+                                tag = entry.tag,
+                                qty = 0,
+                                bag = bag,
+                                slot = slot,
+                                postPrice = postPrice,
+                                floor = floor,
+                                maxPrice = maxPrice,
+                                priceSource = priceSource,
+                                clampedToFloor = clampedToFloor,
+                                lastCheckAt = st.lastCheckAt,
+                            }
+                            byID[itemID] = rec
+                            items[#items + 1] = rec
+                        end
+                        rec.qty = rec.qty + stackCount
+                    end
                 end
             end
         end
     end
+
+    E.bagPostCache = items
+    E.bagsDirty = false
     return items
 end
 
 function E.PostCommodity(candidate)
     if not E.ahOpen or not candidate or not C_AuctionHouse or not C_AuctionHouse.PostCommodity then
         U.Print(U.Colors.lost .. "Cannot post right now — open the Auction House.|r")
+        return false
+    end
+    if E.pendingPost then
+        U.Print(U.Colors.near .. "A post is already pending — wait for confirmation.|r")
+        return false
+    end
+    if C_AuctionHouse.IsThrottledMessageSystemReady then
+        E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
+    end
+    if not E.throttleReady then
+        U.Print(U.Colors.near .. "Auction House is throttled — wait a moment and try again.|r")
         return false
     end
     if not candidate.postPrice or candidate.postPrice <= 0 then
@@ -893,26 +1082,65 @@ function E.PostCommodity(candidate)
     end
     if not loc then return false end
     local duration = C.db.defaults.postDuration or 2
-    local ok, err = pcall(C_AuctionHouse.PostCommodity, loc, duration, candidate.qty, math.floor(candidate.postPrice))
+    local unitPrice = math.floor(candidate.postPrice)
+    local ok, needsConfirm = pcall(C_AuctionHouse.PostCommodity, loc, duration, candidate.qty, unitPrice)
     if ok then
-        E.AddFeed("POST", string.format("Listed %d %s @ %s ea",
-            candidate.qty, candidate.name, U.FormatMoneyShort(candidate.postPrice)))
-        C.RecordLedger({
-            kind = "POST",
+        E.pendingPost = {
             itemID = candidate.itemID,
             name = candidate.name,
             qty = candidate.qty,
-            unitPrice = candidate.postPrice,
-            totalPrice = candidate.postPrice * candidate.qty,
+            unitPrice = unitPrice,
+            totalPrice = unitPrice * candidate.qty,
             floor = candidate.floor or 0,
-            estProfit = 0,
             tag = candidate.tag or "",
-        })
+            sentAt = U.Now(),
+            needsConfirm = needsConfirm and true or false,
+        }
+        if needsConfirm then
+            E.statusText = "Confirm posting " .. candidate.name .. " in Blizzard's dialog."
+        else
+            E.statusText = string.format("Posting %d x %s @ %s ea...",
+                candidate.qty, candidate.name, U.FormatMoneyShort(unitPrice))
+        end
         FireUpdate()
         return true
     end
-    U.Print(U.Colors.lost .. "Post failed:|r " .. tostring(err))
+    U.Print(U.Colors.lost .. "Post failed:|r " .. tostring(needsConfirm))
     return false
+end
+
+function E.OnAuctionCreated()
+    local pp = E.pendingPost
+    E.pendingPost = nil
+    E.bagsDirty = true
+    if not pp then return end
+    E.AddFeed("POST", string.format("Listed %d %s @ %s ea",
+        pp.qty, pp.name, U.FormatMoneyShort(pp.unitPrice)))
+    C.RecordLedger({
+        kind = "POST",
+        itemID = pp.itemID,
+        name = pp.name,
+        qty = pp.qty,
+        unitPrice = pp.unitPrice,
+        totalPrice = pp.totalPrice,
+        floor = pp.floor,
+        estProfit = 0,
+        tag = pp.tag,
+    })
+    E.statusText = string.format("Posted %d x %s @ %s ea.",
+        pp.qty, pp.name, U.FormatMoneyShort(pp.unitPrice))
+    FireUpdate()
+end
+
+function E.OnAuctionHouseError()
+    if E.pendingPost then
+        local name = E.pendingPost.name or "item"
+        E.pendingPost = nil
+        E.bagsDirty = true
+        E.statusText = "Post failed for " .. name .. "."
+        U.Print(U.Colors.lost .. "Post failed for " .. name .. ".|r")
+        FireUpdate()
+    end
 end
 
 function E.GetButtonInfo()
@@ -923,8 +1151,9 @@ function E.GetButtonInfo()
     elseif E.state == E.STATE_BUYING then
         return "Buying...", false, "busy"
     elseif E.state == E.STATE_CONFIRM_READY and E.pending then
-        return string.format("BUY %d x %s — %s",
-            E.pending.qty, E.pending.name, U.FormatMoneyShort(E.pending.confirmedTotal or E.pending.totalPrice)),
+        local warn = E.pending.priceIncreased and " [!]" or ""
+        return string.format("BUY %d x %s — %s%s",
+            E.pending.qty, E.pending.name, U.FormatMoneyShort(E.pending.confirmedTotal or E.pending.totalPrice), warn),
             true, "confirm"
     elseif E.state == E.STATE_HIT_READY and E.pending then
         return string.format("GET PRICE: %d x %s (%s)",

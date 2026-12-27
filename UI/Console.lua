@@ -443,12 +443,43 @@ function Con.Build()
 
     local postSub = T.CreateText(postBody, 9, { 0.74, 0.66, 0.54, 1 }, "LEFT", "MIDDLE")
     postSub:SetPoint("TOPLEFT", 12, -26)
-    postSub:SetWidth(650)
-    postSub:SetText("Uses WoW Forever copper precision. Posts at last seen low minus undercut (or Floor).")
+    postSub:SetWidth(440)
+    postSub:SetText("Copper precision. Posts at low minus undercut (or Floor).")
 
-    local refreshPostBtn = T.CreateButton(postBody, "Refresh Bags", 98, 22, "gold")
+    local DURATION_LABELS = { [1] = "12h", [2] = "24h", [3] = "48h" }
+
+    local refreshPostBtn = T.CreateButton(postBody, "Refresh Bags", 94, 22, "gold")
     refreshPostBtn:SetPoint("TOPRIGHT", -12, -10)
-    refreshPostBtn:SetScript("OnClick", function() Con.RefreshPostPanel() end)
+    refreshPostBtn:SetScript("OnClick", function() Con.RefreshPostPanel(true) end)
+
+    local durBtn = T.CreateButton(postBody, DURATION_LABELS[2], 42, 22, "default")
+    durBtn:SetPoint("RIGHT", refreshPostBtn, "LEFT", -6, 0)
+    durBtn:SetScript("OnClick", function()
+        if not C.db then return end
+        local d = (tonumber(C.db.defaults.postDuration) or 2)
+        d = (d % 3) + 1
+        C.db.defaults.postDuration = d
+        durBtn.label:SetText(DURATION_LABELS[d] or "24h")
+    end)
+    f.postDurBtn = durBtn
+
+    local undercutBox = T.CreateInput(postBody, 56, 22, "0c")
+    undercutBox:SetPoint("RIGHT", durBtn, "LEFT", -6, 0)
+    local function SaveUndercut()
+        if not C.db then return end
+        local val = U.ParseMoneyInput(undercutBox:GetText())
+        C.db.defaults.postUndercut = (val and val >= 0) and val or 0
+        undercutBox:SetText(C.db.defaults.postUndercut > 0 and U.FormatMoneyShort(C.db.defaults.postUndercut) or "")
+        E.bagsDirty = true
+        Con.RefreshPostPanel(true)
+    end
+    undercutBox:SetScript("OnEnterPressed", function(self) SaveUndercut(); self:ClearFocus() end)
+    undercutBox:SetScript("OnEditFocusLost", SaveUndercut)
+    f.postUndercutBox = undercutBox
+
+    local undercutLbl = T.CreateText(postBody, 9, { 0.80, 0.72, 0.58, 1 }, "RIGHT", "MIDDLE")
+    undercutLbl:SetPoint("RIGHT", undercutBox, "LEFT", -4, 0)
+    undercutLbl:SetText("Cut:")
 
     f.postRows = {}
     for i = 1, POST_ROWS do
@@ -468,24 +499,32 @@ function Con.Build()
 
         local name = T.CreateText(row, 11, nil, "LEFT", "MIDDLE")
         name:SetPoint("TOPLEFT", iconSlot, "TOPRIGHT", 8, -2)
-        name:SetWidth(262)
+        name:SetWidth(224)
         row.name = name
 
         local info = T.CreateText(row, 9, { 0.80, 0.72, 0.58, 1 }, "LEFT", "MIDDLE")
         info:SetPoint("BOTTOMLEFT", iconSlot, "BOTTOMRIGHT", 8, 2)
-        info:SetWidth(262)
+        info:SetWidth(224)
         row.info = info
 
-        local postBtn = T.CreateButton(row, "Post", 66, 24, "green")
+        local postBtn = T.CreateButton(row, "Post", 58, 24, "green")
         postBtn:SetPoint("RIGHT", -6, 0)
         postBtn:SetScript("OnClick", function()
             if row.candidate then
-                if E.PostCommodity(row.candidate) then
-                    C_Timer.After(0.4, function() Con.RefreshPostPanel() end)
-                end
+                E.PostCommodity(row.candidate)
             end
         end)
         row.postBtn = postBtn
+
+        local scanBtn = T.CreateButton(row, "Scan", 46, 24, "default")
+        scanBtn:SetPoint("RIGHT", postBtn, "LEFT", -4, 0)
+        scanBtn:SetScript("OnClick", function()
+            if row.candidate then
+                E.SendNextScan(row.candidate.itemID)
+            end
+        end)
+        row.scanBtn = scanBtn
+
         row:Hide()
         f.postRows[i] = row
     end
@@ -571,12 +610,25 @@ function Con.GetVisibleWatchlist()
     return out
 end
 
-function Con.RefreshPostPanel()
+function Con.RefreshPostPanel(forceBags)
     local f = mainFrame
-    if not f or not f.postBody:IsShown() then return end
-    local candidates = E.GetBagPostCandidates()
+    if not f or not f.postBody:IsShown() or not C.db then return end
+    local now = U.Now()
+
+    local durLabels = { [1] = "12h", [2] = "24h", [3] = "48h" }
+    local d = tonumber(C.db.defaults.postDuration) or 2
+    if f.postDurBtn then
+        f.postDurBtn.label:SetText(durLabels[d] or "24h")
+    end
+    if f.postUndercutBox and not f.postUndercutBox:HasFocus() then
+        local uc = tonumber(C.db.defaults.postUndercut) or 0
+        f.postUndercutBox:SetText(uc > 0 and U.FormatMoneyShort(uc) or "")
+    end
+
+    local candidates = E.GetBagPostCandidates(forceBags)
     f.postEmpty:SetShown(#candidates == 0)
 
+    local busyPosting = E.pendingPost ~= nil
     for i = 1, POST_ROWS do
         local row = f.postRows[i]
         local cand = candidates[i]
@@ -589,14 +641,35 @@ function Con.RefreshPostPanel()
             end
             row.name:SetText(nm .. U.Colors.textDim .. "  x" .. cand.qty .. U.Colors.endc)
             if cand.postPrice and cand.postPrice > 0 then
-                row.info:SetText(string.format("%s@%s %s ea  total %s",
+                local srcText
+                if cand.priceSource == "low" then
+                    local age = cand.lastCheckAt and (now - cand.lastCheckAt) or nil
+                    if age and age > 120 then
+                        srcText = U.Colors.near .. "low " .. U.FormatAge(age) .. U.Colors.endc
+                    elseif age then
+                        srcText = U.Colors.hit .. "low " .. U.FormatAge(age) .. U.Colors.endc
+                    else
+                        srcText = U.Colors.textDim .. "low" .. U.Colors.endc
+                    end
+                elseif cand.clampedToFloor then
+                    srcText = U.Colors.near .. "floor cap" .. U.Colors.endc
+                else
+                    srcText = U.Colors.textMute .. (cand.priceSource or "floor") .. U.Colors.endc
+                end
+                row.info:SetText(string.format("%s@%s %s(%s)%s  %s",
                     U.Colors.textDim, U.Colors.endc .. U.FormatMoneyShort(cand.postPrice),
-                    U.Colors.textDim, U.FormatMoneyShort(cand.postPrice * cand.qty)))
-                row.postBtn:Enable()
+                    U.Colors.textMute, srcText, U.Colors.endc,
+                    U.FormatMoneyShort(cand.postPrice * cand.qty)))
+                if busyPosting then
+                    row.postBtn:Disable()
+                else
+                    row.postBtn:Enable()
+                end
             else
-                row.info:SetText(U.Colors.lost .. "Set Floor in item settings first" .. U.Colors.endc)
+                row.info:SetText(U.Colors.lost .. "Scan or set Floor in settings" .. U.Colors.endc)
                 row.postBtn:Disable()
             end
+            row.scanBtn:SetEnabled(E.ahOpen and E.state == E.STATE_IDLE)
             row:Show()
         else
             row.candidate = nil
@@ -688,9 +761,7 @@ function Con.Refresh()
         end
 
         local srcTag = ""
-        if floorSrc == "manual" then
-            srcTag = ""
-        elseif floorSrc == "Auctionator" or floorSrc == "TSM" then
+        if floorSrc == "Auctionator" or floorSrc == "TSM" or floorSrc == "seen" or floorSrc == "cached" then
             srcTag = U.Colors.textMute .. " (" .. floorSrc .. ")" .. U.Colors.endc
         end
         f.tpPrices:SetText(string.format("%sMax%s %s %s%s%s   %sFloor%s %s%s   %s",

@@ -29,6 +29,8 @@ local DEFAULT_DB = {
         closePct = 10,       -- within X% above max -> CLOSE
         lockMaxAttempts = 8, -- LOCKED x/N
         scanInterval = 0.25, -- minimum seconds between scan attempts once AH ready
+        hitTimeout = 20,     -- seconds before an unclicked HIT auto-releases (0 = never)
+        confirmTimeout = 20, -- seconds before an unclicked CONFIRM auto-cancels (0 = never)
         postDuration = 2,    -- 1=12h, 2=24h, 3=48h
         postUndercut = 0,    -- copper undercut when posting
         soundOnHit = true,
