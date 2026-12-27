@@ -445,6 +445,7 @@ function E.ProcessSearchResults(itemID, results)
     local eval = E.EvaluateCommodityResults(entry, results, maxPrice)
 
     E.session.checks = E.session.checks + 1
+    C.RecordHourlyCheck()
     st.lastCheckAt = now
     st.lastLow = eval.lowestPrice
     st.underMaxQty = eval.underMaxQty
@@ -468,6 +469,7 @@ function E.ProcessSearchResults(itemID, results)
     elseif maxPrice > 0 and eval.underMaxQty >= minQty and eval.sweepQty > 0 then
         -- HIT!
         E.session.hits = E.session.hits + 1
+        C.RecordHourlyEvent("hits")
         st.lastHitAt = now
         st.lastStatus = "HIT"
         st.lastStatusAt = now
@@ -505,6 +507,7 @@ function E.ProcessSearchResults(itemID, results)
 
     elseif maxPrice > 0 and eval.lowestPrice > 0 and eval.lowestPrice <= nearLimit then
         E.session.nears = E.session.nears + 1
+        C.RecordHourlyEvent("nears")
         st.lastNearAt = now
         st.lastStatus = "NEAR"
         st.lastStatusAt = now
@@ -705,6 +708,7 @@ function E.OnCommodityPurchaseSucceeded()
     E.session.boughtQty = E.session.boughtQty + p.qty
     E.session.spent = E.session.spent + paid
     E.session.estProfit = E.session.estProfit + profit
+    C.RecordHourlyBuy(p.qty, paid, profit)
 
     st.lastBuyAt = now
     st.lastStatus = "BUY"
@@ -1127,6 +1131,7 @@ function E.OnAuctionCreated()
         estProfit = 0,
         tag = pp.tag,
     })
+    C.RecordDailyPost()
     E.statusText = string.format("Posted %d x %s @ %s ea.",
         pp.qty, pp.name, U.FormatMoneyShort(pp.unitPrice))
     FireUpdate()

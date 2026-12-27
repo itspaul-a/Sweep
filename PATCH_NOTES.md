@@ -4,6 +4,35 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Ledger Progress Over Time & Best Scan Times
+
+### New Features
+- **3-Tab Ledger Window (`UI/Popups.lua`):** Expanded `SWEEP LEDGER` into `HISTORY`, `PROGRESS`, and `BEST TIMES` tabs, with a compact `Best: ...` badge in the header.
+- **Progress Over Time (`PROGRESS` tab):**
+  - Timeframe selector: **`7D`**, **`14D`**, **`30D`**, and **`ALL`**.
+  - Summary metrics for Net Est. Profit (after 5% AH cut), Avg/Active Day, Spent, ROI %, Buys, Scans, Hits, Active Days, and Best Day.
+  - **Daily Est. Profit** bar chart (green positive / red negative around a dynamic zero line) with per-day hover tooltips.
+  - **Cumulative Est. Profit** chart showing your running total over time with gold cap highlights and hover tooltips.
+  - **Recent Active Days** breakdown table.
+- **Best Time of Day to Scan (`BEST TIMES` tab):**
+  - Automatically tracks local-hour (`0–23`) scans, hits, nears, buys, quantity bought, spent, and net profit as you play.
+  - Highlights **Best Hour**, **Best 2-Hour Window** (wrapping midnight), and **Current Hour** status (`Above avg`, `Below avg`, or `Warming up`).
+  - **24-Hour Scan Performance** bar chart with toggle between **`Hit Rate`** (empirical-Bayes smoothed so tiny samples don't outrank strong hours) and **`Profit`**, average reference line, current-hour marker, and rich hover tooltips.
+  - **Top 3 Hours** ranked list with confidence labels (`warming up`, `low data`, `good data`, `high conf`).
+  - Context-aware **Reset Stats** button to wipe hourly/daily stats independently from clearing the transaction log.
+
+### Persistence & Data Helpers
+- Added `SweepDB.hourlyStats` (`0..23`) and `SweepDB.dailyStats` (`YYYY-MM-DD`, capped at 365 days) in `Core/Config.lua` so progress and best-time history persist even after the 500-entry rolling ledger rotates.
+- Added one-time backfill from existing `SweepDB.ledger` entries on init so historical buys show up immediately.
+- Added time/formatting helpers (`LocalHour`, `DateKey`, `FormatHourShort`, `FormatHourRange`, `FormatDateShort`) in `Core/Util.lua`.
+- Wired scan, hit, near, buy, and post recording into `Core/Engine.lua`.
+
+### Verification
+- `luac -p` syntax check passed across all Lua files.
+- Mock-API unit tests verified daily progress aggregation, cumulative totals, midnight-wrapping 2-hour window scoring, empirical-Bayes hit-rate smoothing, and one-time ledger backfill.
+
+---
+
 ## 2026-12-27 — Sniper & Posting Hardening (`3a56429`)
 
 ### Sniper Fixes & Safeguards

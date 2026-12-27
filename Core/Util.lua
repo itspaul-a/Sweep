@@ -144,6 +144,50 @@ function U.Epoch()
     return os.time()
 end
 
+function U.LocalHour(ts)
+    ts = ts or U.Epoch()
+    if date then
+        local ok, t = pcall(date, "*t", ts)
+        if ok and type(t) == "table" and type(t.hour) == "number" then
+            return t.hour
+        end
+    end
+    return math.floor((ts % 86400) / 3600)
+end
+
+function U.DateKey(ts)
+    ts = ts or U.Epoch()
+    if date then
+        local ok, s = pcall(date, "%Y-%m-%d", ts)
+        if ok and type(s) == "string" and s ~= "" then
+            return s
+        end
+    end
+    return os.date("%Y-%m-%d", ts)
+end
+
+function U.FormatHourShort(h)
+    h = math.floor(tonumber(h) or 0) % 24
+    if h == 0 then return "12a" end
+    if h < 12 then return h .. "a" end
+    if h == 12 then return "12p" end
+    return (h - 12) .. "p"
+end
+
+function U.FormatHourRange(h)
+    h = math.floor(tonumber(h) or 0) % 24
+    local h2 = (h + 1) % 24
+    return U.FormatHourShort(h) .. "-" .. U.FormatHourShort(h2)
+end
+
+function U.FormatDateShort(dateKey)
+    local _, m, d = tostring(dateKey or ""):match("^(%d+)%-(%d+)%-(%d+)$")
+    if m and d then
+        return tonumber(m) .. "/" .. tonumber(d)
+    end
+    return tostring(dateKey or "")
+end
+
 function U.Trim(s)
     if type(s) ~= "string" then return "" end
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))

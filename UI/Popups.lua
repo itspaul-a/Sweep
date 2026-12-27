@@ -145,11 +145,463 @@ function P.ShowItemSettings(itemID, anchor)
 end
 
 -- ============================================================================
--- Ledger Window
+-- Ledger Window (History, Progress Over Time, Best Times to Scan)
 -- ============================================================================
 
 local ledgerFrame
-local LEDGER_ROWS = 14
+local LEDGER_ROWS = 16
+local MAX_DAILY_BARS = 30
+local RECENT_DAY_ROWS = 4
+local TOP_HOUR_ROWS = 3
+
+local function AttachBarHover(barFrame, tooltipFn)
+    barFrame:EnableMouse(true)
+    barFrame:SetScript("OnEnter", function(self)
+        if self._hl then self._hl:Show() end
+        if self._data and tooltipFn then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            tooltipFn(self._data)
+            GameTooltip:Show()
+        end
+    end)
+    barFrame:SetScript("OnLeave", function(self)
+        if self._hl then self._hl:Hide() end
+        GameTooltip:Hide()
+    end)
+end
+
+local function SetActiveTab(f, tabKey)
+    f.activeTab = tabKey
+    f.tabHistory:SetActive(tabKey == "history")
+    f.tabProgress:SetActive(tabKey == "progress")
+    f.tabBest:SetActive(tabKey == "best")
+
+    f.historyPanel:SetShown(tabKey == "history")
+    f.progressPanel:SetShown(tabKey == "progress")
+    f.bestPanel:SetShown(tabKey == "best")
+
+    for _, btn in pairs(f.rangeBtns) do
+        btn:SetShown(tabKey == "progress")
+    end
+    for _, btn in pairs(f.metricBtns) do
+        btn:SetShown(tabKey == "best")
+    end
+
+    if tabKey == "history" then
+        f.clearBtn.label:SetText("Clear Log")
+        f.clearBtn:Show()
+    elseif tabKey == "best" then
+        f.clearBtn.label:SetText("Reset Stats")
+        f.clearBtn:Show()
+    else
+        f.clearBtn:Hide()
+    end
+
+    P.RefreshLedger()
+end
+
+local function BuildHistoryPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+
+    local summary = T.CreateText(p, 10, { 0.90, 0.84, 0.72, 1 }, "LEFT", "MIDDLE")
+    summary:SetPoint("TOPLEFT", 2, -2)
+    summary:SetWidth(528)
+    p.summary = summary
+
+    local header = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    header:SetPoint("TOPLEFT", 0, -20)
+    header:SetSize(532, 20)
+    T.ApplyBox(header, { 0.16, 0.115, 0.072, 0.96 }, U.Colors.border, T.ROW_BACKDROP)
+
+    local h1 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "LEFT")
+    h1:SetPoint("LEFT", 8, 0); h1:SetWidth(46); h1:SetText("TYPE")
+    local h2 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "LEFT")
+    h2:SetPoint("LEFT", 56, 0); h2:SetWidth(214); h2:SetText("ITEM")
+    local h3 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
+    h3:SetPoint("LEFT", 274, 0); h3:SetWidth(44); h3:SetText("QTY")
+    local h4 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
+    h4:SetPoint("LEFT", 322, 0); h4:SetWidth(98); h4:SetText("TOTAL")
+    local h5 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
+    h5:SetPoint("LEFT", 424, 0); h5:SetWidth(96); h5:SetText("NET EST")
+
+    p.rows = {}
+    p.offset = 0
+    for i = 1, LEDGER_ROWS do
+        local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        row:SetPoint("TOPLEFT", 0, -42 - (i - 1) * 17)
+        row:SetSize(532, 16)
+        if i % 2 == 0 then
+            T.ApplyBox(row, { 0.125, 0.092, 0.060, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        else
+            T.ApplyBox(row, { 0.092, 0.068, 0.044, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        end
+
+        row.kind  = T.CreateText(row, 9, nil, "LEFT");  row.kind:SetPoint("LEFT", 8, 0);    row.kind:SetWidth(46)
+        row.item  = T.CreateText(row, 9, nil, "LEFT");  row.item:SetPoint("LEFT", 56, 0);   row.item:SetWidth(214)
+        row.qty   = T.CreateText(row, 9, nil, "RIGHT"); row.qty:SetPoint("LEFT", 274, 0);   row.qty:SetWidth(44)
+        row.total = T.CreateText(row, 9, nil, "RIGHT"); row.total:SetPoint("LEFT", 322, 0); row.total:SetWidth(98)
+        row.prof  = T.CreateText(row, 9, nil, "RIGHT"); row.prof:SetPoint("LEFT", 424, 0);  row.prof:SetWidth(96)
+        p.rows[i] = row
+    end
+
+    p.empty = T.CreateText(p, 10, { 0.72, 0.65, 0.52, 1 }, "CENTER", "MIDDLE")
+    p.empty:SetPoint("CENTER", 0, -20)
+    p.empty:SetText("No buys or posts recorded yet.")
+
+    p:EnableMouseWheel(true)
+    p:SetScript("OnMouseWheel", function(_, delta)
+        local total = (C.db and #C.db.ledger) or 0
+        local maxOff = math.max(0, total - LEDGER_ROWS)
+        p.offset = math.max(0, math.min(maxOff, p.offset - delta * 2))
+        P.RefreshLedger()
+    end)
+
+    return p
+end
+
+local function BuildProgressPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+    p:Hide()
+
+    -- Summary strip
+    local sumCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    sumCard:SetPoint("TOPLEFT", 0, 0)
+    sumCard:SetSize(532, 38)
+    T.ApplyBox(sumCard, U.Colors.panelAlt, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+    p.sumTop = T.CreateText(sumCard, 9, { 0.92, 0.86, 0.72, 1 }, "LEFT", "MIDDLE")
+    p.sumTop:SetPoint("TOPLEFT", 10, -7)
+    p.sumTop:SetWidth(512)
+
+    p.sumBot = T.CreateText(sumCard, 9, { 0.84, 0.76, 0.62, 1 }, "LEFT", "MIDDLE")
+    p.sumBot:SetPoint("TOPLEFT", 10, -21)
+    p.sumBot:SetWidth(512)
+
+    -- Daily profit chart
+    local dailyCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    dailyCard:SetPoint("TOPLEFT", 0, -45)
+    dailyCard:SetSize(532, 94)
+    T.ApplyBox(dailyCard, { 0.055, 0.042, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+    local dailyTitle = T.CreateText(dailyCard, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+    dailyTitle:SetPoint("TOPLEFT", 10, -6)
+    dailyTitle:SetText("DAILY EST. PROFIT (NET AFTER 5% AH CUT)")
+    p.dailyTitle = dailyTitle
+
+    p.dailyRightLbl = T.CreateText(dailyCard, 9, { 0.76, 0.68, 0.54, 1 }, "RIGHT", "MIDDLE")
+    p.dailyRightLbl:SetPoint("TOPRIGHT", -10, -6)
+
+    p.dailyZeroLine = dailyCard:CreateTexture(nil, "BACKGROUND")
+    p.dailyZeroLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    p.dailyZeroLine:SetVertexColor(0.68, 0.52, 0.24, 0.45)
+    p.dailyZeroLine:SetHeight(1)
+
+    p.dailyBars = {}
+    for i = 1, MAX_DAILY_BARS do
+        local hit = CreateFrame("Frame", nil, dailyCard)
+        local tex = hit:CreateTexture(nil, "ARTWORK")
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hit.tex = tex
+
+        local hl = hit:CreateTexture(nil, "OVERLAY")
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.16)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        AttachBarHover(hit, function(d)
+            GameTooltip:AddLine(d.dateKey, 1.00, 0.84, 0.36)
+            local pc = d.profit >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Net Est: %s%s%s%s", pc, d.profit >= 0 and "+" or "", U.FormatMoneyShort(d.profit), U.Colors.endc))
+            GameTooltip:AddLine(string.format("Spent: %s   Buys: %d (x%d)", U.FormatMoneyShort(d.spent), d.buys, d.qty), 0.90, 0.84, 0.72)
+            if d.checks > 0 then
+                GameTooltip:AddLine(string.format("Scans: %d   Hits: %d", d.checks, d.hits), 0.76, 0.70, 0.58)
+            end
+            if d.spent > 0 then
+                GameTooltip:AddLine("ROI: " .. U.FormatPct(d.roi, true), 0.76, 0.90, 0.72)
+            end
+        end)
+        hit:Hide()
+        p.dailyBars[i] = hit
+    end
+
+    p.dailyStartLbl = T.CreateText(dailyCard, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    p.dailyStartLbl:SetPoint("BOTTOMLEFT", 10, 4)
+    p.dailyEndLbl = T.CreateText(dailyCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.dailyEndLbl:SetPoint("BOTTOMRIGHT", -10, 4)
+
+    p.dailyEmpty = T.CreateText(dailyCard, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.dailyEmpty:SetPoint("CENTER", 0, -4)
+    p.dailyEmpty:SetText("No daily profit data yet.")
+
+    -- Cumulative profit chart
+    local cumCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    cumCard:SetPoint("TOPLEFT", 0, -146)
+    cumCard:SetSize(532, 90)
+    T.ApplyBox(cumCard, { 0.055, 0.042, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+    local cumTitle = T.CreateText(cumCard, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+    cumTitle:SetPoint("TOPLEFT", 10, -6)
+    cumTitle:SetText("CUMULATIVE EST. PROFIT")
+
+    p.cumRightLbl = T.CreateText(cumCard, 9, { 0.76, 0.68, 0.54, 1 }, "RIGHT", "MIDDLE")
+    p.cumRightLbl:SetPoint("TOPRIGHT", -10, -6)
+
+    p.cumBars = {}
+    for i = 1, MAX_DAILY_BARS do
+        local hit = CreateFrame("Frame", nil, cumCard)
+        local tex = hit:CreateTexture(nil, "ARTWORK")
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hit.tex = tex
+
+        local cap = hit:CreateTexture(nil, "OVERLAY")
+        cap:SetTexture("Interface\\Buttons\\WHITE8X8")
+        cap:SetHeight(2)
+        hit.cap = cap
+
+        local hl = hit:CreateTexture(nil, "OVERLAY")
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.16)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        AttachBarHover(hit, function(d)
+            GameTooltip:AddLine(d.dateKey, 1.00, 0.84, 0.36)
+            local cc = d.cumProfit >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Cumulative: %s%s%s%s", cc, d.cumProfit >= 0 and "+" or "", U.FormatMoneyShort(d.cumProfit), U.Colors.endc))
+            local pc = d.profit >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Day Net: %s%s%s%s", pc, d.profit >= 0 and "+" or "", U.FormatMoneyShort(d.profit), U.Colors.endc))
+        end)
+        hit:Hide()
+        p.cumBars[i] = hit
+    end
+
+    p.cumStartLbl = T.CreateText(cumCard, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    p.cumStartLbl:SetPoint("BOTTOMLEFT", 10, 4)
+    p.cumEndLbl = T.CreateText(cumCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.cumEndLbl:SetPoint("BOTTOMRIGHT", -10, 4)
+
+    p.cumEmpty = T.CreateText(cumCard, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.cumEmpty:SetPoint("CENTER", 0, -4)
+    p.cumEmpty:SetText("Buy items at the AH to track cumulative profit over time.")
+
+    -- Recent days mini table
+    local rdHdr = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    rdHdr:SetPoint("TOPLEFT", 0, -242)
+    rdHdr:SetSize(532, 18)
+    T.ApplyBox(rdHdr, { 0.16, 0.115, 0.072, 0.96 }, U.Colors.border, T.ROW_BACKDROP)
+
+    local c1 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "LEFT");  c1:SetPoint("LEFT", 8, 0);   c1:SetWidth(86); c1:SetText("RECENT DAY")
+    local c2 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c2:SetPoint("LEFT", 98, 0);  c2:SetWidth(74); c2:SetText("SCANS / HITS")
+    local c3 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c3:SetPoint("LEFT", 178, 0); c3:SetWidth(64); c3:SetText("BUYS")
+    local c4 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c4:SetPoint("LEFT", 248, 0); c4:SetWidth(94); c4:SetText("SPENT")
+    local c5 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c5:SetPoint("LEFT", 348, 0); c5:SetWidth(98); c5:SetText("NET EST")
+    local c6 = T.CreateText(rdHdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c6:SetPoint("LEFT", 452, 0); c6:SetWidth(70); c6:SetText("ROI")
+
+    p.recentRows = {}
+    for i = 1, RECENT_DAY_ROWS do
+        local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        row:SetPoint("TOPLEFT", 0, -261 - (i - 1) * 16)
+        row:SetSize(532, 15)
+        if i % 2 == 0 then
+            T.ApplyBox(row, { 0.125, 0.092, 0.060, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        else
+            T.ApplyBox(row, { 0.092, 0.068, 0.044, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        end
+        row.date   = T.CreateText(row, 9, nil, "LEFT");  row.date:SetPoint("LEFT", 8, 0);    row.date:SetWidth(86)
+        row.scans  = T.CreateText(row, 9, nil, "RIGHT"); row.scans:SetPoint("LEFT", 98, 0);  row.scans:SetWidth(74)
+        row.buys   = T.CreateText(row, 9, nil, "RIGHT"); row.buys:SetPoint("LEFT", 178, 0);  row.buys:SetWidth(64)
+        row.spent  = T.CreateText(row, 9, nil, "RIGHT"); row.spent:SetPoint("LEFT", 248, 0); row.spent:SetWidth(94)
+        row.profit = T.CreateText(row, 9, nil, "RIGHT"); row.profit:SetPoint("LEFT", 348, 0); row.profit:SetWidth(98)
+        row.roi    = T.CreateText(row, 9, nil, "RIGHT"); row.roi:SetPoint("LEFT", 452, 0);   row.roi:SetWidth(70)
+        p.recentRows[i] = row
+    end
+
+    return p
+end
+
+local function BuildBestTimesPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+    p:Hide()
+
+    -- Top highlight banner (3 mini cards)
+    local cards = {
+        { x = 0,   w = 172, key = "bestHourCard",   title = "BEST HOUR" },
+        { x = 180, w = 172, key = "bestWinCard",    title = "BEST 2H WINDOW" },
+        { x = 360, w = 172, key = "currentHrCard",  title = "CURRENT HOUR" },
+    }
+    for _, def in ipairs(cards) do
+        local c = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        c:SetPoint("TOPLEFT", def.x, 0)
+        c:SetSize(def.w, 50)
+        T.ApplyBox(c, U.Colors.panelAlt, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+        local t = T.CreateText(c, 8, { 0.88, 0.74, 0.42, 1 }, "LEFT", "MIDDLE")
+        t:SetPoint("TOPLEFT", 10, -7)
+        t:SetText(def.title)
+        c.title = t
+
+        local val = T.CreateText(c, 14, { 1.00, 0.90, 0.56, 1 }, "LEFT", "MIDDLE")
+        val:SetPoint("TOPLEFT", 10, -18)
+        val:SetWidth(def.w - 20)
+        c.val = val
+
+        local sub = T.CreateText(c, 8, { 0.78, 0.72, 0.60, 1 }, "LEFT", "MIDDLE")
+        sub:SetPoint("TOPLEFT", 10, -35)
+        sub:SetWidth(def.w - 20)
+        c.sub = sub
+
+        p[def.key] = c
+    end
+
+    -- 24-hour performance chart
+    local chart = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    chart:SetPoint("TOPLEFT", 0, -58)
+    chart:SetSize(532, 162)
+    T.ApplyBox(chart, { 0.055, 0.042, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+    local chartTitle = T.CreateText(chart, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+    chartTitle:SetPoint("TOPLEFT", 10, -7)
+    chartTitle:SetText("24-HOUR SCAN PERFORMANCE (LOCAL TIME)")
+    p.hrChartTitle = chartTitle
+
+    p.hrCoverage = T.CreateText(chart, 8, { 0.74, 0.68, 0.56, 1 }, "RIGHT", "MIDDLE")
+    p.hrCoverage:SetPoint("TOPRIGHT", -10, -7)
+
+    p.hrAvgLine = chart:CreateTexture(nil, "BACKGROUND")
+    p.hrAvgLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    p.hrAvgLine:SetVertexColor(0.88, 0.72, 0.34, 0.40)
+    p.hrAvgLine:SetHeight(1)
+    p.hrAvgLine:Hide()
+
+    local baseline = chart:CreateTexture(nil, "BACKGROUND")
+    baseline:SetTexture("Interface\\Buttons\\WHITE8X8")
+    baseline:SetVertexColor(0.62, 0.48, 0.24, 0.55)
+    baseline:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 12, 22)
+    baseline:SetPoint("BOTTOMRIGHT", chart, "BOTTOMRIGHT", -12, 22)
+    baseline:SetHeight(1)
+
+    p.hrBars = {}
+    local barW = 18
+    local gap = 3
+    local totalW = 24 * barW + 23 * gap -- 501
+    local startX = math.floor((532 - totalW) / 2)
+
+    for h = 0, 23 do
+        local x = startX + h * (barW + gap)
+        local hit = CreateFrame("Frame", nil, chart)
+        hit:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", x, 22)
+        hit:SetSize(barW, 118)
+
+        local tex = hit:CreateTexture(nil, "ARTWORK")
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        tex:SetPoint("BOTTOMLEFT", hit, "BOTTOMLEFT", 0, 1)
+        tex:SetSize(barW, 4)
+        hit.tex = tex
+
+        local cap = hit:CreateTexture(nil, "OVERLAY")
+        cap:SetTexture("Interface\\Buttons\\WHITE8X8")
+        cap:SetPoint("BOTTOMLEFT", tex, "TOPLEFT", 0, 0)
+        cap:SetSize(barW, 2)
+        cap:Hide()
+        hit.cap = cap
+
+        local nowTick = hit:CreateTexture(nil, "OVERLAY")
+        nowTick:SetTexture("Interface\\Buttons\\WHITE8X8")
+        nowTick:SetVertexColor(1.00, 0.86, 0.32, 0.95)
+        nowTick:SetPoint("TOP", hit, "BOTTOM", 0, -2)
+        nowTick:SetSize(barW, 2)
+        nowTick:Hide()
+        hit.nowTick = nowTick
+
+        local hl = hit:CreateTexture(nil, "OVERLAY")
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.16)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        local lbl = T.CreateText(chart, 8, { 0.66, 0.58, 0.46, 1 }, "CENTER", "MIDDLE")
+        lbl:SetPoint("TOP", hit, "BOTTOM", 0, -9)
+        lbl:SetWidth(24)
+        if h % 3 == 0 then
+            lbl:SetText(U.FormatHourShort(h))
+        else
+            lbl:SetText("")
+        end
+        hit.lbl = lbl
+
+        AttachBarHover(hit, function(d)
+            GameTooltip:AddLine(d.range .. (d.isNow and "  (Now)" or ""), 1.00, 0.84, 0.36)
+            local pctStr = d.checks > 0 and string.format("%.1f%%", d.hitRate * 100) or "-"
+            GameTooltip:AddLine(string.format("Checks: %d   Hits: %d   Nears: %d", d.checks, d.hits, d.nears), 0.90, 0.84, 0.72)
+            GameTooltip:AddLine("Hit Rate: " .. pctStr, 0.35, 0.92, 0.50)
+            GameTooltip:AddLine(string.format("Buys: %d (x%d)   Spent: %s", d.buys, d.boughtQty, U.FormatMoneyShort(d.spent)), 0.84, 0.78, 0.66)
+            local pc = d.estProfit >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Est. Net: %s%s%s%s", pc, d.estProfit >= 0 and "+" or "", U.FormatMoneyShort(d.estProfit), U.Colors.endc))
+            if d.buys > 0 then
+                GameTooltip:AddLine("Avg / Buy: " .. U.FormatMoneyShort(math.floor(d.estProfit / d.buys + 0.5)), 0.76, 0.70, 0.58)
+            end
+            if d.checks > 0 and d.checks < 25 then
+                GameTooltip:AddLine("Low sample size — keep scanning for accuracy.", 0.95, 0.78, 0.32)
+            end
+        end)
+
+        p.hrBars[h] = hit
+    end
+
+    p.hrEmpty = T.CreateText(chart, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.hrEmpty:SetPoint("CENTER", 0, 6)
+    p.hrEmpty:SetText("Keep scanning at different hours to discover the best times.")
+
+    -- Top 3 hours table
+    local topHdr = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    topHdr:SetPoint("TOPLEFT", 0, -228)
+    topHdr:SetSize(532, 18)
+    T.ApplyBox(topHdr, { 0.16, 0.115, 0.072, 0.96 }, U.Colors.border, T.ROW_BACKDROP)
+
+    local tTitle = T.CreateText(topHdr, 8, { 0.92, 0.76, 0.42, 1 }, "LEFT", "MIDDLE")
+    tTitle:SetPoint("LEFT", 8, 0); tTitle:SetText("TOP HOURS TO SCAN")
+
+    local legend = T.CreateText(topHdr, 8, { 0.76, 0.70, 0.58, 1 }, "RIGHT", "MIDDLE")
+    legend:SetPoint("RIGHT", -8, 0)
+    legend:SetText("|cffffd24dBest|r   |cff4ade80Above avg|r   |cfff59e0bAvg|r   |cff80735fLow/few|r")
+
+    p.topRows = {}
+    for i = 1, TOP_HOUR_ROWS do
+        local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        row:SetPoint("TOPLEFT", 0, -248 - (i - 1) * 20)
+        row:SetSize(532, 19)
+        if i % 2 == 0 then
+            T.ApplyBox(row, { 0.125, 0.092, 0.060, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        else
+            T.ApplyBox(row, { 0.092, 0.068, 0.044, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        end
+
+        row.rank   = T.CreateText(row, 9, { 1.00, 0.84, 0.36, 1 }, "LEFT");  row.rank:SetPoint("LEFT", 8, 0);     row.rank:SetWidth(28)
+        row.range  = T.CreateText(row, 9, nil, "LEFT");                       row.range:SetPoint("LEFT", 38, 0);   row.range:SetWidth(78)
+        row.rate   = T.CreateText(row, 9, nil, "RIGHT");                      row.rate:SetPoint("LEFT", 120, 0);   row.rate:SetWidth(120)
+        row.buys   = T.CreateText(row, 9, nil, "RIGHT");                      row.buys:SetPoint("LEFT", 246, 0);   row.buys:SetWidth(74)
+        row.profit = T.CreateText(row, 9, nil, "RIGHT");                      row.profit:SetPoint("LEFT", 326, 0); row.profit:SetWidth(104)
+        row.conf   = T.CreateText(row, 8, { 0.72, 0.64, 0.52, 1 }, "RIGHT");  row.conf:SetPoint("LEFT", 436, 0);   row.conf:SetWidth(86)
+        p.topRows[i] = row
+    end
+
+    local note = T.CreateText(p, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    note:SetPoint("BOTTOMLEFT", 4, 2)
+    note:SetWidth(524)
+    note:SetText("Updates automatically as you scan & buy. Hit Rate uses smoothing so tiny samples don't skew rankings.")
+
+    return p
+end
 
 function P.ToggleLedger(anchor)
     if ledgerFrame and ledgerFrame:IsShown() then
@@ -159,7 +611,7 @@ function P.ToggleLedger(anchor)
 
     if not ledgerFrame then
         local f = CreateFrame("Frame", "SweepLedgerFrame", UIParent, "BackdropTemplate")
-        f:SetSize(500, 344)
+        f:SetSize(560, 412)
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -173,71 +625,96 @@ function P.ToggleLedger(anchor)
         title:SetPoint("TOPLEFT", 16, -15)
         title:SetText("SWEEP LEDGER")
 
+        local hdrBest = T.CreateText(f, 9, { 0.48, 0.88, 0.56, 1 }, "LEFT", "MIDDLE")
+        hdrBest:SetPoint("LEFT", title, "RIGHT", 12, -1)
+        hdrBest:SetWidth(220)
+        f.hdrBest = hdrBest
+
         local closeBtn = T.CreateButton(f, "X", 22, 20, "default")
         closeBtn:SetPoint("TOPRIGHT", -12, -12)
         closeBtn:SetScript("OnClick", function() f:Hide() end)
 
-        local clearBtn = T.CreateButton(f, "Clear", 56, 20, "red")
+        local clearBtn = T.CreateButton(f, "Clear Log", 72, 20, "red")
         clearBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
         clearBtn:SetScript("OnClick", function()
-            C.ClearLedger()
+            if f.activeTab == "best" then
+                C.ClearTimeStats()
+            else
+                C.ClearLedger()
+            end
             P.RefreshLedger()
         end)
+        f.clearBtn = clearBtn
 
         local div = T.CreateDivider(f, false, 1)
         div:SetPoint("TOPLEFT", 14, -38)
         div:SetPoint("TOPRIGHT", -14, -38)
 
-        local summary = T.CreateText(f, 10, { 0.90, 0.84, 0.72, 1 }, "LEFT", "MIDDLE")
-        summary:SetPoint("TOPLEFT", 16, -45)
-        summary:SetWidth(468)
-        f.summary = summary
+        -- Tab buttons
+        f.tabHistory = T.CreateToggleButton(f, "HISTORY", 88, 22)
+        f.tabHistory:SetPoint("TOPLEFT", 14, -44)
+        f.tabHistory:SetScript("OnClick", function() SetActiveTab(f, "history") end)
 
-        local header = CreateFrame("Frame", nil, f, "BackdropTemplate")
-        header:SetPoint("TOPLEFT", 14, -64)
-        header:SetSize(472, 20)
-        T.ApplyBox(header, { 0.16, 0.115, 0.072, 0.96 }, U.Colors.border, T.ROW_BACKDROP)
+        f.tabProgress = T.CreateToggleButton(f, "PROGRESS", 90, 22)
+        f.tabProgress:SetPoint("LEFT", f.tabHistory, "RIGHT", 6, 0)
+        f.tabProgress:SetScript("OnClick", function() SetActiveTab(f, "progress") end)
 
-        local h1 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "LEFT")
-        h1:SetPoint("LEFT", 8, 0); h1:SetWidth(44); h1:SetText("TYPE")
-        local h2 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "LEFT")
-        h2:SetPoint("LEFT", 54, 0); h2:SetWidth(186); h2:SetText("ITEM")
-        local h3 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
-        h3:SetPoint("LEFT", 244, 0); h3:SetWidth(44); h3:SetText("QTY")
-        local h4 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
-        h4:SetPoint("LEFT", 292, 0); h4:SetWidth(86); h4:SetText("TOTAL")
-        local h5 = T.CreateText(header, 9, { 0.92, 0.76, 0.42, 1 }, "RIGHT")
-        h5:SetPoint("LEFT", 382, 0); h5:SetWidth(80); h5:SetText("EST +/-")
+        f.tabBest = T.CreateToggleButton(f, "BEST TIMES", 96, 22)
+        f.tabBest:SetPoint("LEFT", f.tabProgress, "RIGHT", 6, 0)
+        f.tabBest:SetScript("OnClick", function() SetActiveTab(f, "best") end)
 
-        f.rows = {}
-        f.offset = 0
-        for i = 1, LEDGER_ROWS do
-            local row = CreateFrame("Frame", nil, f, "BackdropTemplate")
-            row:SetPoint("TOPLEFT", 14, -85 - (i - 1) * 17)
-            row:SetSize(472, 16)
-            if i % 2 == 0 then
-                T.ApplyBox(row, { 0.125, 0.092, 0.060, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        -- Timeframe buttons (Progress tab)
+        f.progressRange = 14
+        f.rangeBtns = {}
+        local ranges = {
+            { key = 7,   label = "7D" },
+            { key = 14,  label = "14D" },
+            { key = 30,  label = "30D" },
+            { key = 0,   label = "ALL" },
+        }
+        local prevRight = nil
+        for i = #ranges, 1, -1 do
+            local r = ranges[i]
+            local b = T.CreateToggleButton(f, r.label, 36, 20)
+            if not prevRight then
+                b:SetPoint("TOPRIGHT", -14, -45)
             else
-                T.ApplyBox(row, { 0.092, 0.068, 0.044, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+                b:SetPoint("RIGHT", prevRight, "LEFT", -4, 0)
             end
-
-            row.kind  = T.CreateText(row, 9, nil, "LEFT");  row.kind:SetPoint("LEFT", 8, 0);    row.kind:SetWidth(44)
-            row.item  = T.CreateText(row, 9, nil, "LEFT");  row.item:SetPoint("LEFT", 54, 0);   row.item:SetWidth(186)
-            row.qty   = T.CreateText(row, 9, nil, "RIGHT"); row.qty:SetPoint("LEFT", 244, 0);   row.qty:SetWidth(44)
-            row.total = T.CreateText(row, 9, nil, "RIGHT"); row.total:SetPoint("LEFT", 292, 0); row.total:SetWidth(86)
-            row.prof  = T.CreateText(row, 9, nil, "RIGHT"); row.prof:SetPoint("LEFT", 382, 0);  row.prof:SetWidth(80)
-            f.rows[i] = row
+            b:SetScript("OnClick", function()
+                f.progressRange = r.key
+                P.RefreshLedger()
+            end)
+            f.rangeBtns[r.key] = b
+            prevRight = b
         end
 
-        f:EnableMouseWheel(true)
-        f:SetScript("OnMouseWheel", function(self, delta)
-            local total = (C.db and #C.db.ledger) or 0
-            local maxOff = math.max(0, total - LEDGER_ROWS)
-            self.offset = math.max(0, math.min(maxOff, self.offset - delta * 2))
+        -- Metric toggle buttons (Best Times tab)
+        f.bestMetric = "hitRate"
+        f.metricBtns = {}
+        local btnProfit = T.CreateToggleButton(f, "Profit", 52, 20)
+        btnProfit:SetPoint("TOPRIGHT", -14, -45)
+        btnProfit:SetScript("OnClick", function()
+            f.bestMetric = "profit"
             P.RefreshLedger()
         end)
+        f.metricBtns.profit = btnProfit
+
+        local btnRate = T.CreateToggleButton(f, "Hit Rate", 64, 20)
+        btnRate:SetPoint("RIGHT", btnProfit, "LEFT", -4, 0)
+        btnRate:SetScript("OnClick", function()
+            f.bestMetric = "hitRate"
+            P.RefreshLedger()
+        end)
+        f.metricBtns.hitRate = btnRate
+
+        -- Sub-panels
+        f.historyPanel = BuildHistoryPanel(f)
+        f.progressPanel = BuildProgressPanel(f)
+        f.bestPanel = BuildBestTimesPanel(f)
 
         ledgerFrame = f
+        SetActiveTab(f, "history")
     end
 
     ledgerFrame:ClearAllPoints()
@@ -250,8 +727,8 @@ function P.ToggleLedger(anchor)
     P.RefreshLedger()
 end
 
-function P.RefreshLedger()
-    if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
+local function RefreshHistoryTab(f)
+    local p = f.historyPanel
     local ledger = C.db.ledger or {}
 
     local boughtQty, spent, estProfit, postedQty = 0, 0, 0, 0
@@ -265,19 +742,23 @@ function P.RefreshLedger()
         end
     end
 
-    ledgerFrame.summary:SetText(string.format(
-        "%sEntries:%s %d   %sBought:%s %d (%s)   %sEst:%s %s%s%s   %sPosted:%s %d",
+    local roi = spent > 0 and (estProfit / spent) or 0
+    p.summary:SetText(string.format(
+        "%sEntries:%s %d   %sBought:%s %d (%s)   %sNet Est:%s %s%s%s %s(%s)%s   %sPosted:%s %d",
         U.Colors.textDim, U.Colors.endc, #ledger,
         U.Colors.buy, U.Colors.endc, boughtQty, U.FormatMoneyShort(spent),
         U.Colors.hit, U.Colors.endc,
         estProfit >= 0 and U.Colors.hit or U.Colors.lost,
         estProfit >= 0 and "+" or "", U.FormatMoneyShort(estProfit),
+        U.Colors.textDim, U.FormatPct(roi, true), U.Colors.endc,
         U.Colors.post, U.Colors.endc, postedQty
     ))
 
+    p.empty:SetShown(#ledger == 0)
+
     for i = 1, LEDGER_ROWS do
-        local row = ledgerFrame.rows[i]
-        local rec = ledger[i + ledgerFrame.offset]
+        local row = p.rows[i]
+        local rec = ledger[i + p.offset]
         if rec then
             local kc = rec.kind == "BUY" and U.Colors.buy or U.Colors.post
             row.kind:SetText(kc .. (rec.kind or "?") .. U.Colors.endc)
@@ -299,5 +780,399 @@ function P.RefreshLedger()
         else
             row:Hide()
         end
+    end
+end
+
+local function RefreshProgressTab(f)
+    local p = f.progressPanel
+    for k, btn in pairs(f.rangeBtns) do
+        btn:SetActive(f.progressRange == k)
+    end
+
+    local data = C.GetDailyProgress(f.progressRange)
+    local profCol = data.totalProfit >= 0 and U.Colors.hit or U.Colors.lost
+    p.sumTop:SetText(string.format(
+        "%sNet Est:%s %s%s%s%s   %sAvg/Active Day:%s %s%s%s%s   %sSpent:%s %s   %sROI:%s %s",
+        U.Colors.textDim, U.Colors.endc, profCol, data.totalProfit >= 0 and "+" or "", U.FormatMoneyShort(data.totalProfit), U.Colors.endc,
+        U.Colors.textDim, U.Colors.endc, data.avgPerDay >= 0 and U.Colors.hit or U.Colors.lost, data.avgPerDay >= 0 and "+" or "", U.FormatMoneyShort(data.avgPerDay), U.Colors.endc,
+        U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(data.totalSpent),
+        U.Colors.textDim, U.Colors.endc, U.FormatPct(data.roi, true)
+    ))
+
+    local bestDayStr = data.bestDay
+        and string.format("%s (%s+%s%s)", data.bestDay.label, U.Colors.hit, U.FormatMoneyShort(data.bestDay.profit), U.Colors.endc)
+        or (U.Colors.textMute .. "-" .. U.Colors.endc)
+    p.sumBot:SetText(string.format(
+        "%sBuys:%s %d (x%d)   %sScans:%s %d   %sHits:%s %d   %sActive Days:%s %d   %sBest Day:%s %s",
+        U.Colors.buy, U.Colors.endc, data.totalBuys, data.totalQty,
+        U.Colors.textDim, U.Colors.endc, data.totalChecks,
+        U.Colors.hit, U.Colors.endc, data.totalHits,
+        U.Colors.textDim, U.Colors.endc, data.activeDays,
+        U.Colors.gold, U.Colors.endc, bestDayStr
+    ))
+
+    -- Pick up to last MAX_DAILY_BARS days for crisp bars
+    local days = data.days
+    local startIdx = math.max(1, #days - MAX_DAILY_BARS + 1)
+    local slice = {}
+    for i = startIdx, #days do
+        slice[#slice + 1] = days[i]
+    end
+    local n = #slice
+    local hasAny = (data.totalBuys > 0 or data.totalChecks > 0)
+    p.dailyTitle:SetText(#days > MAX_DAILY_BARS
+        and ("DAILY EST. PROFIT (LAST " .. MAX_DAILY_BARS .. " DAYS)")
+        or "DAILY EST. PROFIT (NET AFTER 5% AH CUT)")
+
+    p.dailyEmpty:SetShown(not hasAny)
+    p.cumEmpty:SetShown(data.totalBuys == 0)
+
+    if n == 0 or not hasAny then
+        for i = 1, MAX_DAILY_BARS do
+            p.dailyBars[i]:Hide()
+            p.cumBars[i]:Hide()
+        end
+        p.dailyZeroLine:Hide()
+        p.dailyStartLbl:SetText("")
+        p.dailyEndLbl:SetText("")
+        p.dailyRightLbl:SetText("")
+        p.cumStartLbl:SetText("")
+        p.cumEndLbl:SetText("")
+        p.cumRightLbl:SetText("")
+    else
+        local innerW = 508
+        local gap = n > 18 and 2 or 4
+        local barW = math.max(4, math.floor((innerW - gap * (n - 1)) / n))
+        local usedW = barW * n + gap * (n - 1)
+        local leftX = math.floor((532 - usedW) / 2)
+
+        -- Daily scale
+        local maxPos, maxNeg = 0, 0
+        local maxCum, minCum = 0, 0
+        for _, d in ipairs(slice) do
+            if d.profit > maxPos then maxPos = d.profit end
+            if d.profit < maxNeg then maxNeg = d.profit end
+            if d.cumProfit > maxCum then maxCum = d.cumProfit end
+            if d.cumProfit < minCum then minCum = d.cumProfit end
+        end
+
+        local dailyH = 56
+        local dailyTopY = 18 -- below title from bottom coords inside 94px frame: bottom=16, top=72
+        local hasNeg = maxNeg < 0
+        local zeroY
+        if hasNeg and maxPos > 0 then
+            local span = maxPos - maxNeg
+            zeroY = dailyTopY + math.floor(((-maxNeg) / span) * dailyH)
+        elseif hasNeg then
+            zeroY = dailyTopY + dailyH
+        else
+            zeroY = dailyTopY
+        end
+        p.dailyZeroLine:ClearAllPoints()
+        p.dailyZeroLine:SetPoint("BOTTOMLEFT", leftX, zeroY)
+        p.dailyZeroLine:SetWidth(usedW)
+        p.dailyZeroLine:Show()
+
+        p.dailyRightLbl:SetText(maxPos > 0 and ("Peak +" .. U.FormatMoneyShort(maxPos)) or "")
+        p.dailyStartLbl:SetText(slice[1].label)
+        p.dailyEndLbl:SetText(slice[n].label)
+
+        local spanDaily = math.max(1, maxPos - maxNeg)
+        for i = 1, MAX_DAILY_BARS do
+            local bf = p.dailyBars[i]
+            local d = slice[i]
+            if d then
+                bf._data = d
+                local x = leftX + (i - 1) * (barW + gap)
+                bf:ClearAllPoints()
+                bf:SetPoint("BOTTOMLEFT", x, dailyTopY)
+                bf:SetSize(barW, dailyH)
+                bf.tex:ClearAllPoints()
+                if d.profit > 0 then
+                    local h = math.max(3, math.floor((d.profit / spanDaily) * dailyH))
+                    bf.tex:SetPoint("BOTTOMLEFT", bf:GetParent(), "BOTTOMLEFT", x, zeroY)
+                    bf.tex:SetSize(barW, h)
+                    bf.tex:SetVertexColor(U.RGB.hit[1], U.RGB.hit[2], U.RGB.hit[3], 0.92)
+                elseif d.profit < 0 then
+                    local h = math.max(3, math.floor(((-d.profit) / spanDaily) * dailyH))
+                    bf.tex:SetPoint("TOPLEFT", bf:GetParent(), "BOTTOMLEFT", x, zeroY)
+                    bf.tex:SetSize(barW, h)
+                    bf.tex:SetVertexColor(U.RGB.lost[1], U.RGB.lost[2], U.RGB.lost[3], 0.92)
+                else
+                    bf.tex:SetPoint("BOTTOMLEFT", bf:GetParent(), "BOTTOMLEFT", x, zeroY)
+                    bf.tex:SetSize(barW, d.checks > 0 and 2 or 1)
+                    bf.tex:SetVertexColor(0.42, 0.36, 0.28, d.checks > 0 and 0.65 or 0.30)
+                end
+                bf:Show()
+            else
+                bf:Hide()
+            end
+        end
+
+        -- Cumulative chart
+        local cumH = 52
+        local cumBaseY = 18
+        local cumSpan = math.max(1, maxCum - math.min(0, minCum))
+        local cumFloor = math.min(0, minCum)
+        p.cumRightLbl:SetText(data.totalBuys > 0 and ((data.totalProfit >= 0 and "+" or "") .. U.FormatMoneyShort(slice[n].cumProfit)) or "")
+        p.cumStartLbl:SetText(slice[1].label)
+        p.cumEndLbl:SetText(slice[n].label)
+
+        for i = 1, MAX_DAILY_BARS do
+            local cf = p.cumBars[i]
+            local d = slice[i]
+            if d and data.totalBuys > 0 then
+                cf._data = d
+                local x = leftX + (i - 1) * (barW + gap)
+                cf:ClearAllPoints()
+                cf:SetPoint("BOTTOMLEFT", x, cumBaseY)
+                cf:SetSize(barW, cumH)
+                local norm = (d.cumProfit - cumFloor) / cumSpan
+                local h = math.max(2, math.floor(norm * cumH))
+                cf.tex:ClearAllPoints()
+                cf.tex:SetPoint("BOTTOMLEFT", cf:GetParent(), "BOTTOMLEFT", x, cumBaseY)
+                cf.tex:SetSize(barW, h)
+                cf.cap:ClearAllPoints()
+                cf.cap:SetPoint("BOTTOMLEFT", cf.tex, "TOPLEFT", 0, 0)
+                cf.cap:SetSize(barW, 2)
+                if d.cumProfit >= 0 then
+                    cf.tex:SetVertexColor(0.22, 0.56, 0.34, 0.72)
+                    cf.cap:SetVertexColor(1.00, 0.84, 0.36, 0.98)
+                else
+                    cf.tex:SetVertexColor(0.58, 0.20, 0.18, 0.78)
+                    cf.cap:SetVertexColor(0.96, 0.42, 0.36, 0.98)
+                end
+                cf:Show()
+            else
+                cf:Hide()
+            end
+        end
+    end
+
+    -- Recent active days (newest first)
+    local active = {}
+    for i = #days, 1, -1 do
+        local d = days[i]
+        if d.buys > 0 or d.checks > 0 or d.posts > 0 then
+            active[#active + 1] = d
+            if #active >= RECENT_DAY_ROWS then break end
+        end
+    end
+    for i = 1, RECENT_DAY_ROWS do
+        local row = p.recentRows[i]
+        local d = active[i]
+        if d then
+            row.date:SetText(U.Colors.text .. d.dateKey .. U.Colors.endc)
+            row.scans:SetText(U.Colors.textDim .. d.checks .. " / " .. U.Colors.hit .. d.hits .. U.Colors.endc)
+            row.buys:SetText(d.buys > 0 and (U.Colors.buy .. d.buys .. " (x" .. d.qty .. ")" .. U.Colors.endc) or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            row.spent:SetText(d.spent > 0 and U.FormatMoneyShort(d.spent) or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            if d.buys > 0 then
+                local pc = d.profit >= 0 and U.Colors.hit or U.Colors.lost
+                row.profit:SetText(pc .. (d.profit >= 0 and "+" or "") .. U.FormatMoneyShort(d.profit) .. U.Colors.endc)
+                row.roi:SetText(pc .. U.FormatPct(d.roi, true) .. U.Colors.endc)
+            else
+                row.profit:SetText(U.Colors.textMute .. "-" .. U.Colors.endc)
+                row.roi:SetText(U.Colors.textMute .. "-" .. U.Colors.endc)
+            end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+end
+
+local function RefreshBestTimesTab(f)
+    local p = f.bestPanel
+    for k, btn in pairs(f.metricBtns) do
+        btn:SetActive(f.bestMetric == k)
+    end
+
+    local info = C.GetBestScanTimes(f.bestMetric)
+    local isProfit = (info.metric == "profit")
+
+    -- Top highlight cards
+    if info.bestHour then
+        local bh = info.bestHour
+        p.bestHourCard.val:SetText(bh.range)
+        if isProfit then
+            p.bestHourCard.sub:SetText(string.format("%s+%s%s  ·  %d buys", U.Colors.hit, U.FormatMoneyShort(bh.estProfit), U.Colors.endc, bh.buys))
+        else
+            local rateTxt = bh.checks > 0 and string.format("%.1f%% hit", bh.hitRate * 100) or "no checks"
+            p.bestHourCard.sub:SetText(string.format("%s  ·  %d/%d", rateTxt, bh.hits, bh.checks))
+        end
+    else
+        p.bestHourCard.val:SetText(U.Colors.textMute .. "--" .. U.Colors.endc)
+        p.bestHourCard.sub:SetText("Keep scanning to learn")
+    end
+
+    if info.bestWindow then
+        local bw = info.bestWindow
+        p.bestWinCard.val:SetText(U.Colors.hit .. bw.label .. U.Colors.endc)
+        if isProfit then
+            p.bestWinCard.sub:SetText(string.format("%s+%s%s  ·  %d buys", U.Colors.hit, U.FormatMoneyShort(bw.estProfit), U.Colors.endc, bw.buys))
+        else
+            p.bestWinCard.sub:SetText(string.format("%.1f%% hit  ·  %d checks", bw.hitRate * 100, bw.checks))
+        end
+    else
+        p.bestWinCard.val:SetText(U.Colors.textMute .. "--" .. U.Colors.endc)
+        p.bestWinCard.sub:SetText("Need 10+ checks in 2h")
+    end
+
+    local cur = info.hours[info.currentHour]
+    p.currentHrCard.val:SetText(U.Colors.text .. cur.range .. U.Colors.endc)
+    if cur.checks < 10 then
+        p.currentHrCard.sub:SetText(string.format("Warming up (%d/10 checks)", cur.checks))
+    elseif isProfit then
+        local avgProfit = info.activeHours > 0 and (info.totalProfit / info.activeHours) or 0
+        local verdict = cur.estProfit >= avgProfit and (U.Colors.hit .. "Above avg" .. U.Colors.endc) or (U.Colors.textDim .. "Below avg" .. U.Colors.endc)
+        p.currentHrCard.sub:SetText(string.format("%s  ·  +%s", verdict, U.FormatMoneyShort(cur.estProfit)))
+    else
+        local verdict = cur.smoothedRate >= info.priorHitRate and (U.Colors.hit .. "Above avg" .. U.Colors.endc) or (U.Colors.textDim .. "Below avg" .. U.Colors.endc)
+        p.currentHrCard.sub:SetText(string.format("%s  ·  %.1f%% hit", verdict, cur.hitRate * 100))
+    end
+
+    p.hrChartTitle:SetText(isProfit
+        and "24-HOUR EST. PROFIT (LOCAL TIME)"
+        or "24-HOUR HIT RATE (LOCAL TIME)")
+    p.hrCoverage:SetText(string.format("%d checks  ·  %d hits  ·  %d/24 hrs", info.totalChecks, info.totalHits, info.activeHours))
+
+    local hasData = (info.totalChecks > 0 or info.totalBuys > 0)
+    p.hrEmpty:SetShown(not hasData)
+
+    -- Compute bar scale
+    local maxVal = 0
+    for h = 0, 23 do
+        local d = info.hours[h]
+        local v = isProfit and d.estProfit or (d.hasEnough and d.smoothedRate or 0)
+        if not isProfit and v == 0 and d.checks > 0 then
+            v = d.hitRate * 0.5
+        end
+        if v > maxVal then maxVal = v end
+    end
+    if maxVal <= 0 then maxVal = 1 end
+
+    local bestH = info.bestHour and info.bestHour.hour or nil
+    local maxBarH = 110
+
+    -- Average line for Hit Rate view
+    if not isProfit and info.totalChecks >= 10 and info.priorHitRate > 0 then
+        local avgY = 23 + math.min(maxBarH, math.max(3, math.floor((info.priorHitRate / maxVal) * maxBarH)))
+        p.hrAvgLine:ClearAllPoints()
+        p.hrAvgLine:SetPoint("BOTTOMLEFT", 14, avgY)
+        p.hrAvgLine:SetPoint("BOTTOMRIGHT", -14, avgY)
+        p.hrAvgLine:Show()
+    else
+        p.hrAvgLine:Hide()
+    end
+
+    for h = 0, 23 do
+        local bar = p.hrBars[h]
+        local d = info.hours[h]
+        d.isNow = (h == info.currentHour)
+        bar._data = d
+        bar.nowTick:SetShown(d.isNow)
+
+        if d.isNow then
+            bar.lbl:SetText(U.FormatHourShort(h))
+            bar.lbl:SetTextColor(1.00, 0.86, 0.34, 1)
+        elseif h % 3 == 0 then
+            bar.lbl:SetText(U.FormatHourShort(h))
+            bar.lbl:SetTextColor(0.66, 0.58, 0.46, 1)
+        else
+            bar.lbl:SetText("")
+        end
+
+        local val = isProfit and math.max(0, d.estProfit) or (d.checks > 0 and d.smoothedRate or 0)
+        local hasActivity = isProfit and (d.estProfit > 0 or d.buys > 0) or (d.checks > 0 or d.buys > 0)
+
+        if hasActivity and val > 0 then
+            local bh = math.max(5, math.floor((val / maxVal) * maxBarH))
+            if not isProfit and not d.hasEnough then
+                bh = math.min(bh, math.floor(maxBarH * 0.55))
+            end
+            bar.tex:SetHeight(bh)
+            if bestH == h then
+                bar.tex:SetVertexColor(0.96, 0.78, 0.22, 0.96)
+                bar.cap:SetVertexColor(1.00, 0.92, 0.58, 1.00)
+                bar.cap:Show()
+            elseif (not isProfit and d.hasEnough and d.smoothedRate >= info.priorHitRate * 1.15)
+                or (isProfit and info.activeHours > 0 and d.estProfit >= (info.totalProfit / info.activeHours) * 1.15) then
+                bar.tex:SetVertexColor(U.RGB.hit[1], U.RGB.hit[2], U.RGB.hit[3], 0.92)
+                bar.cap:SetVertexColor(0.60, 0.98, 0.72, 0.95)
+                bar.cap:Show()
+            elseif (not isProfit and not d.hasEnough) then
+                bar.tex:SetVertexColor(0.46, 0.40, 0.32, 0.65)
+                bar.cap:Hide()
+            elseif (not isProfit and d.smoothedRate >= info.priorHitRate * 0.8)
+                or (isProfit and info.activeHours > 0 and d.estProfit >= (info.totalProfit / info.activeHours) * 0.6) then
+                bar.tex:SetVertexColor(U.RGB.close[1], U.RGB.close[2], U.RGB.close[3], 0.85)
+                bar.cap:Hide()
+            else
+                bar.tex:SetVertexColor(0.46, 0.38, 0.30, 0.78)
+                bar.cap:Hide()
+            end
+        else
+            bar.tex:SetHeight(hasActivity and 4 or 2)
+            bar.tex:SetVertexColor(U.RGB.grayOff[1], U.RGB.grayOff[2], U.RGB.grayOff[3], hasActivity and 0.65 or 0.30)
+            bar.cap:Hide()
+        end
+    end
+
+    -- Top 3 hours list
+    for i = 1, TOP_HOUR_ROWS do
+        local row = p.topRows[i]
+        local r = info.topHours[i]
+        if r then
+            row.rank:SetText("#" .. i)
+            row.range:SetText(U.Colors.text .. r.range .. U.Colors.endc)
+            if r.checks > 0 then
+                row.rate:SetText(string.format("%s%.1f%%%s (%d/%d)",
+                    U.Colors.hit, r.hitRate * 100, U.Colors.endc, r.hits, r.checks))
+            else
+                row.rate:SetText(U.Colors.textMute .. "no scans" .. U.Colors.endc)
+            end
+            row.buys:SetText(r.buys > 0 and (U.Colors.buy .. r.buys .. " buys" .. U.Colors.endc) or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            if r.estProfit ~= 0 then
+                local pc = r.estProfit >= 0 and U.Colors.hit or U.Colors.lost
+                row.profit:SetText(pc .. (r.estProfit >= 0 and "+" or "") .. U.FormatMoneyShort(r.estProfit) .. U.Colors.endc)
+            else
+                row.profit:SetText(U.Colors.textMute .. "-" .. U.Colors.endc)
+            end
+            if r.checks >= 100 then
+                row.conf:SetText(U.Colors.hit .. "high conf" .. U.Colors.endc)
+            elseif r.checks >= 25 then
+                row.conf:SetText(U.Colors.textDim .. "good data" .. U.Colors.endc)
+            elseif r.checks >= 10 then
+                row.conf:SetText(U.Colors.near .. "low data" .. U.Colors.endc)
+            else
+                row.conf:SetText(U.Colors.textMute .. "warming up" .. U.Colors.endc)
+            end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+end
+
+function P.RefreshLedger()
+    if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
+    local f = ledgerFrame
+
+    -- Update compact Best Time badge in window header
+    local bt = C.GetBestScanTimes("hitRate")
+    if bt.bestWindow then
+        f.hdrBest:SetText("Best: " .. bt.bestWindow.label)
+    elseif bt.bestHour then
+        f.hdrBest:SetText("Best: " .. bt.bestHour.range)
+    else
+        f.hdrBest:SetText("")
+    end
+
+    if f.activeTab == "progress" then
+        RefreshProgressTab(f)
+    elseif f.activeTab == "best" then
+        RefreshBestTimesTab(f)
+    else
+        RefreshHistoryTab(f)
     end
 end
