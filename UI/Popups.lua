@@ -994,6 +994,23 @@ local function BuildChartPanel(parent, hostState, opts)
     maxTag:Hide()
     p.maxTag = maxTag
 
+    -- Avg Sell reference line & pill tag (amethyst/violet matching POST color)
+    local sellLine = canvas:CreateTexture(nil, "OVERLAY", nil, 1)
+    sellLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    sellLine:SetVertexColor(0.77, 0.63, 1.00, 0.88)
+    sellLine:SetHeight(1)
+    sellLine:Hide()
+    p.sellLine = sellLine
+
+    local sellTag = CreateFrame("Frame", nil, canvas, "BackdropTemplate")
+    sellTag:SetSize(60, 14)
+    sellTag:SetFrameLevel(canvas:GetFrameLevel() + 4)
+    T.ApplyBox(sellTag, { 0.22, 0.14, 0.34, 0.98 }, { 0.77, 0.63, 1.00, 0.95 }, T.ROW_BACKDROP)
+    sellTag.txt = T.CreateText(sellTag, 7, { 0.88, 0.78, 1.00, 1 }, "CENTER", "MIDDLE")
+    sellTag.txt:SetAllPoints()
+    sellTag:Hide()
+    p.sellTag = sellTag
+
     -- Candlestick columns
     p.candles = {}
     for i = 1, MAX_CANDLES do
@@ -1039,6 +1056,11 @@ local function BuildChartPanel(parent, hostState, opts)
                 local mc = c.l <= meta.maxPrice and U.Colors.hit or U.Colors.textDim
                 GameTooltip:AddLine("Low vs Max: " .. mc .. U.FormatPct(mp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.maxPrice) .. ")")
             end
+            if meta.avgSell and meta.avgSell > 0 then
+                local sp = (c.c - meta.avgSell) / meta.avgSell
+                local sc = c.c >= meta.avgSell and U.Colors.post or U.Colors.textDim
+                GameTooltip:AddLine("vs Avg Sell: " .. sc .. U.FormatPct(sp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.avgSell) .. ")")
+            end
             GameTooltip:AddLine(string.format("Scans: %d   Supply: %d", c.v or 0, c.q or 0), 0.76, 0.70, 0.58)
             if (c.u or 0) > 0 then
                 GameTooltip:AddLine(string.format("Buy-zone peak: %d under Max", c.u), 0.35, 0.92, 0.50)
@@ -1073,7 +1095,7 @@ local function BuildChartPanel(parent, hostState, opts)
 
     local volLegend = T.CreateText(volCard, 8, { 0.76, 0.70, 0.58, 1 }, "RIGHT", "MIDDLE")
     volLegend:SetPoint("TOPRIGHT", -10, -5)
-    volLegend:SetText("|cff4ade80Bull|r  |cffef5350Bear|r  |cffffd24dFloor|r  |cff5eead4Max|r")
+    volLegend:SetText("|cff4ade80Bull|r  |cffef5350Bear|r  |cffffd24dFloor|r  |cff5eead4Max|r  |cffc4a1ffSell|r")
 
     p.volBars = {}
     for i = 1, MAX_CANDLES do
@@ -1950,6 +1972,8 @@ local function RenderChartPanel(p, hostState)
     p.floorTag:Hide()
     p.maxLine:Hide()
     p.maxTag:Hide()
+    p.sellLine:Hide()
+    p.sellTag:Hide()
     p.buyZone:Hide()
 
     if not entry then
@@ -1968,6 +1992,7 @@ local function RenderChartPanel(p, hostState)
 
     local st = E.GetItemState(entry.itemID)
     local maxPrice, floor, floorSrc = C.ComputeMaxPrice(entry, st)
+    local avgSell, soldQty = C.GetAvgSellPrice(entry.itemID)
     p.itemIcon:SetTexture(entry.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     local nameStr = entry.name or ("Item #" .. entry.itemID)
     if entry.tag and entry.tag ~= "" then
@@ -2009,7 +2034,7 @@ local function RenderChartPanel(p, hostState)
         U.Colors.textMute, U.Colors.endc, (lastC.c >= lastC.o) and U.Colors.hit or U.Colors.lost, U.FormatMoneyShort(lastC.c), U.Colors.endc,
         U.Colors.textMute, tf, U.Colors.endc))
 
-    -- Auto-scale Y axis to include all candles plus Floor and Max Buy lines
+    -- Auto-scale Y axis to include all candles plus Floor, Max Buy, and Avg Sell lines
     local minP, maxP = series.minL, series.maxH
     if floor > 0 then
         if floor < minP then minP = floor end
@@ -2018,6 +2043,10 @@ local function RenderChartPanel(p, hostState)
     if maxPrice > 0 then
         if maxPrice < minP then minP = maxPrice end
         if maxPrice > maxP then maxP = maxPrice end
+    end
+    if avgSell > 0 then
+        if avgSell < minP then minP = avgSell end
+        if avgSell > maxP then maxP = avgSell end
     end
     if maxP <= minP then
         local pad = math.max(10, math.floor(maxP * 0.12))
@@ -2045,7 +2074,9 @@ local function RenderChartPanel(p, hostState)
         p.yLabels[i]:SetText(U.FormatMoneyShort(minP + spanP * frac))
     end
 
-    -- Buy Zone shading below Max line
+    -- Reference lines (Floor, Max Buy, Avg Sell) with 3-tag vertical anti-overlap
+    local activeTags = {}
+
     if maxPrice > 0 then
         local maxY = PriceToY(maxPrice)
         if maxY > plotBaseY then
@@ -2058,32 +2089,52 @@ local function RenderChartPanel(p, hostState)
         p.maxLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, maxY)
         p.maxLine:SetWidth(plotW)
         p.maxLine:Show()
-
-        p.maxTag:ClearAllPoints()
-        p.maxTag:SetPoint("LEFT", p.canvas, "BOTTOMLEFT", plotX + plotW + 3, maxY)
         p.maxTag.txt:SetText("M " .. U.FormatMoneyShort(maxPrice))
-        p.maxTag:Show()
+        activeTags[#activeTags + 1] = { frame = p.maxTag, y = maxY }
     end
 
-    -- Floor reference line & pill tag (avoid tag overlap if very close to Max tag)
     if floor > 0 then
         local floorY = PriceToY(floor)
         p.floorLine:ClearAllPoints()
         p.floorLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, floorY)
         p.floorLine:SetWidth(plotW)
         p.floorLine:Show()
+        p.floorTag.txt:SetText("F " .. U.FormatMoneyShort(floor))
+        activeTags[#activeTags + 1] = { frame = p.floorTag, y = floorY }
+    end
 
-        local tagY = floorY
-        if maxPrice > 0 then
-            local maxY = PriceToY(maxPrice)
-            if math.abs(floorY - maxY) < 15 then
-                tagY = (floorY >= maxY) and math.min(plotBaseY + plotH, maxY + 15) or math.max(plotBaseY, maxY - 15)
+    if avgSell > 0 then
+        local sellY = PriceToY(avgSell)
+        p.sellLine:ClearAllPoints()
+        p.sellLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, sellY)
+        p.sellLine:SetWidth(plotW)
+        p.sellLine:Show()
+        p.sellTag.txt:SetText("S " .. U.FormatMoneyShort(avgSell))
+        activeTags[#activeTags + 1] = { frame = p.sellTag, y = sellY }
+    end
+
+    if #activeTags > 0 then
+        table.sort(activeTags, function(a, b) return a.y < b.y end)
+        local minGap = 15
+        local loY, hiY = plotBaseY, plotBaseY + plotH
+        for i = 2, #activeTags do
+            if activeTags[i].y < activeTags[i - 1].y + minGap then
+                activeTags[i].y = activeTags[i - 1].y + minGap
             end
         end
-        p.floorTag:ClearAllPoints()
-        p.floorTag:SetPoint("LEFT", p.canvas, "BOTTOMLEFT", plotX + plotW + 3, tagY)
-        p.floorTag.txt:SetText("F " .. U.FormatMoneyShort(floor))
-        p.floorTag:Show()
+        if activeTags[#activeTags].y > hiY then
+            activeTags[#activeTags].y = hiY
+            for i = #activeTags - 1, 1, -1 do
+                if activeTags[i].y > activeTags[i + 1].y - minGap then
+                    activeTags[i].y = math.max(loY, activeTags[i + 1].y - minGap)
+                end
+            end
+        end
+        for _, t in ipairs(activeTags) do
+            t.frame:ClearAllPoints()
+            t.frame:SetPoint("LEFT", p.canvas, "BOTTOMLEFT", plotX + plotW + 3, t.y)
+            t.frame:Show()
+        end
     end
 
     -- Draw candlesticks & aligned volume bars
@@ -2115,7 +2166,7 @@ local function RenderChartPanel(p, hostState)
         local centerX = x + math.floor(slotW * 0.5)
 
         local cf = p.candles[i]
-        cf._data = { candle = c, tf = tf, floor = floor, maxPrice = maxPrice }
+        cf._data = { candle = c, tf = tf, floor = floor, maxPrice = maxPrice, avgSell = avgSell }
         cf:ClearAllPoints()
         cf:SetPoint("BOTTOMLEFT", x, plotBaseY)
         cf:SetSize(slotW, plotH)
@@ -2162,12 +2213,15 @@ local function RenderChartPanel(p, hostState)
     p.xMidLbl:SetText(n >= 3 and U.FormatCandleTime(candles[math.ceil(n / 2)].t, tf) or "")
     p.xEndLbl:SetText(U.FormatCandleTime(candles[n].t, tf))
 
+    local sellPart = (avgSell > 0)
+        and string.format("%sSell:%s %s (x%d)", U.Colors.post, U.Colors.endc, U.FormatMoneyShort(avgSell), soldQty)
+        or (U.Colors.textMute .. "Sell: -" .. U.Colors.endc)
     p.footStats:SetText(string.format(
-        "%sHigh:%s %s   %sLow:%s %s   %sAvg:%s %s   %sFloor:%s %s (%s)   %sBuy-zone:%s %d/%d",
+        "%sH:%s %s  %sL:%s %s  %sAvg:%s %s  %s   %sDips:%s %d/%d",
         U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.maxH),
         U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.minL),
         U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.avgClose),
-        U.Colors.gold, U.Colors.endc, floor > 0 and U.FormatMoneyShort(floor) or "unset", floorSrc,
+        sellPart,
         U.Colors.buy, U.Colors.endc, series.buyZoneCount, n))
 end
 

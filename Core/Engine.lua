@@ -1346,6 +1346,7 @@ function E.OnAuctionCreated()
         estProfit = 0,
         tag = pp.tag,
     })
+    C.RecordSellStat(pp.itemID, pp.qty, pp.unitPrice)
     C.RecordDailyPost()
     E.statusText = string.format("Posted %d x %s @ %s ea.",
         pp.qty, pp.name, U.FormatMoneyShort(pp.unitPrice))

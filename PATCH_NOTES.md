@@ -4,6 +4,18 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Avg Sell Price Line on Candlestick Charts
+
+### New Features
+- **Persistent average sell price tracking (`Core/Config.lua`, `Core/Engine.lua`):** Stores quantity-weighted per-item sell/post averages in `SweepDB.sellStats[itemID]` whenever `AUCTION_HOUSE_AUCTION_CREATED` fires (with one-time backfill from existing `SweepDB.ledger` `POST` entries).
+- **`AVG SELL` chart overlay (`UI/Popups.lua`):**
+  - Adds a violet horizontal **Avg Sell** line and right-axis **`S <price>`** pill tag to both the Ledger **`CHART`** tab and all popped-out chart windows.
+  - Auto-scales the Y-axis to include `Avg Sell` and resolves vertical tag overlaps cleanly across all three pills (`F`, `M`, `S`).
+  - Shows **`vs Avg Sell`** in candle hover tooltips, **`Sell`** in the legend, and **`Sell: <price> (x<qty>)`** in the chart footer strip.
+- **Cleanup:** Removed duplicated init blocks previously inside `EnsureDayBucket` and `RecordPriceSample` in `Core/Config.lua`.
+
+---
+
 ## 2026-12-27 — Multi-Window Pop-Out Candlestick Charts
 
 ### New Features

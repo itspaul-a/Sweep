@@ -44,6 +44,7 @@ local DEFAULT_DB = {
     dailyGold = {},     -- ["YYYY-MM-DD"] = { open, close, high, low, earned, spent }
     goldBaseline = nil, -- initial tracked account copper total
     priceCandles = {},  -- [itemID] = { m15 = {...}, d1 = {...} }
+    sellStats = {},     -- [itemID] = { qty, total, posts, lastUnit, lastTs }
     knownItems = {},    -- [itemID] = { name = "...", icon = ..., ts = epoch }
     maxLedger = 500,
     maxDailyDays = 365,
@@ -133,8 +134,21 @@ function C.Init()
     if type(C.db.priceCandles) ~= "table" then
         C.db.priceCandles = {}
     end
+    if type(C.db.sellStats) ~= "table" then
+        C.db.sellStats = {}
+    end
     if type(C.db.knownItems) ~= "table" then
         C.db.knownItems = {}
+    end
+
+    -- One-time backfill of per-item average sell/post prices from existing ledger POST entries
+    if not C.db.sellStatsBackfilled then
+        C.db.sellStatsBackfilled = true
+        for _, r in ipairs(C.db.ledger or {}) do
+            if r.kind == "POST" and r.itemID and (r.qty or 0) > 0 and (r.unitPrice or 0) > 0 then
+                C.RecordSellStat(r.itemID, r.qty, r.unitPrice, r.ts)
+            end
+        end
     end
 
     -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
@@ -323,30 +337,6 @@ function C.EnsureDayBucket(dateKey)
     if not C.db then return nil end
     if type(C.db.dailyStats) ~= "table" then
         C.db.dailyStats = {}
-    end
-    if type(C.db.goldChars) ~= "table" then
-        C.db.goldChars = {}
-    end
-    if type(C.db.dailyGold) ~= "table" then
-        C.db.dailyGold = {}
-    end
-    if type(C.db.priceCandles) ~= "table" then
-        C.db.priceCandles = {}
-    end
-    if type(C.db.knownItems) ~= "table" then
-        C.db.knownItems = {}
-    end
-
-    -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
-    for _, e in ipairs(C.db.watchlist or {}) do
-        if e.itemID and e.name then
-            C.LearnKnownItem(e.itemID, e.name, e.icon)
-        end
-    end
-    for _, r in ipairs(C.db.ledger or {}) do
-        if r.itemID and r.name then
-            C.LearnKnownItem(r.itemID, r.name, nil)
-        end
     end
     local dk = dateKey or U.DateKey()
     local b = C.db.dailyStats[dk]
@@ -549,21 +539,6 @@ function C.RecordPriceSample(itemID, price, totalQty, underMaxQty, ts)
     if type(C.db.priceCandles) ~= "table" then
         C.db.priceCandles = {}
     end
-    if type(C.db.knownItems) ~= "table" then
-        C.db.knownItems = {}
-    end
-
-    -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
-    for _, e in ipairs(C.db.watchlist or {}) do
-        if e.itemID and e.name then
-            C.LearnKnownItem(e.itemID, e.name, e.icon)
-        end
-    end
-    for _, r in ipairs(C.db.ledger or {}) do
-        if r.itemID and r.name then
-            C.LearnKnownItem(r.itemID, r.name, nil)
-        end
-    end
     local store = C.db.priceCandles[itemID]
     if type(store) ~= "table" then
         store = { m15 = {}, d1 = {} }
@@ -587,6 +562,47 @@ function C.ClearPriceCandles(itemID)
         C.db.priceCandles[itemID] = { m15 = {}, d1 = {} }
     else
         C.db.priceCandles = {}
+    end
+end
+
+function C.RecordSellStat(itemID, qty, unitPrice, ts)
+    if not C.db or not itemID then return end
+    qty = math.floor((tonumber(qty) or 0) + 0.5)
+    unitPrice = math.floor((tonumber(unitPrice) or 0) + 0.5)
+    if qty <= 0 or unitPrice <= 0 then return end
+    if type(C.db.sellStats) ~= "table" then
+        C.db.sellStats = {}
+    end
+    local s = C.db.sellStats[itemID]
+    if type(s) ~= "table" then
+        s = { qty = 0, total = 0, posts = 0, lastUnit = 0, lastTs = 0 }
+        C.db.sellStats[itemID] = s
+    end
+    s.qty = (s.qty or 0) + qty
+    s.total = (s.total or 0) + (qty * unitPrice)
+    s.posts = (s.posts or 0) + 1
+    s.lastUnit = unitPrice
+    s.lastTs = ts or U.Epoch()
+end
+
+function C.GetAvgSellPrice(itemID)
+    if not C.db or not itemID or type(C.db.sellStats) ~= "table" then
+        return 0, 0, 0, 0
+    end
+    local s = C.db.sellStats[itemID]
+    if not s or (s.qty or 0) <= 0 then
+        return 0, 0, 0, 0
+    end
+    local avg = math.floor((s.total or 0) / s.qty + 0.5)
+    return avg, s.qty or 0, s.posts or 0, s.lastUnit or 0
+end
+
+function C.ClearSellStats(itemID)
+    if not C.db or type(C.db.sellStats) ~= "table" then return end
+    if itemID then
+        C.db.sellStats[itemID] = nil
+    else
+        C.db.sellStats = {}
     end
 end
 
