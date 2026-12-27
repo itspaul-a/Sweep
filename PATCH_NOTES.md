@@ -4,6 +4,15 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Multi-Window Pop-Out Candlestick Charts
+
+### New Features
+- **Pop-out chart windows (`UI/Popups.lua`):** Added a **`Pop Out`** button to the Ledger **`CHART`** tab so you can detach multiple independent, movable live candlestick chart windows (pooled up to 12 windows, cascading diagonally so none stack directly on top of each other).
+- **Per-window controls:** Each pop-out window has its own item switcher (`<` / `>`, right-click pill for item settings), timeframe buttons (**`15M` / `1H` / `4H` / `1D`**), **`Scan`**, **`Clear`**, **`X`**, and a **`Clone`** button that spawns another window on the next timeframe (`15M → 1H → 4H → 1D`).
+- **Always-live updates:** `P.RefreshLedger()` refreshes all visible pop-out windows even when the main Ledger window is closed, and clicking/dragging a pop-out brings it to the front.
+
+---
+
 ## 2026-12-27 — Add-Item Search Autocomplete Dropdown
 
 ### New Features

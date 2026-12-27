@@ -53,7 +53,7 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
   - **PROGRESS:** `7D` / `14D` / `30D` / `ALL` daily and cumulative net profit charts with hover tooltips and a recent-days breakdown.
   - **BEST TIMES:** Automatically tracks scans, hits, buys, and profit by local hour (`0–23`), highlighting your best hour, best 2-hour window, and a 24-hour Hit Rate / Profit chart with confidence indicators.
   - **GOLD:** Tracks total account gold and actual gold earned over time (`PLAYER_MONEY`), with a balance area/line graph, daily gold earned bars, and `7D` / `14D` / `30D` / `ALL` views.
-  - **CHART:** Day-trader style OHLC candlestick chart for every watchlist item across **`15M` / `1H` / `4H` / `1D`** timeframes, showing live **Floor** (gold line) and **Max Buy** (teal line) levels, shaded buy zone, scan-activity volume bars, dip markers, and hover OHLC tooltips. Also accessible via `/sweep chart`.
+  - **CHART:** Day-trader style OHLC candlestick chart for every watchlist item across **`15M` / `1H` / `4H` / `1D`** timeframes, showing live **Floor** (gold line) and **Max Buy** (teal line) levels, shaded buy zone, scan-activity volume bars, dip markers, and hover OHLC tooltips. Use **Pop Out** (and **Clone** inside popped-out windows) to open multiple independent, movable live charts at once. Also accessible via `/sweep chart`.
 
 ## Reading the Console
 

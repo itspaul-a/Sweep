@@ -819,10 +819,10 @@ local function BuildGoldPanel(parent)
     return p
 end
 
-local function CycleChartItem(f, dir)
+local function CycleChartItem(hostState, dir, onChanged)
     if not C.db or #C.db.watchlist == 0 then return end
     local wl = C.db.watchlist
-    local curID = f.chartItemID or E.GetDisplayItemID() or wl[1].itemID
+    local curID = hostState.chartItemID or E.GetDisplayItemID() or wl[1].itemID
     local idx = 1
     for i, e in ipairs(wl) do
         if e.itemID == curID then
@@ -831,21 +831,64 @@ local function CycleChartItem(f, dir)
         end
     end
     idx = ((idx - 1 + dir) % #wl) + 1
-    f.chartItemID = wl[idx].itemID
-    E.SelectItem(f.chartItemID)
-    P.RefreshLedger()
+    hostState.chartItemID = wl[idx].itemID
+    if not hostState.isPopout then
+        E.SelectItem(hostState.chartItemID)
+    end
+    if onChanged then onChanged() end
 end
 
-local function BuildChartPanel(parent, rootFrame)
+local popoutWindows = {}
+local popoutCounter = 0
+
+local function RefreshPopoutWindow(w)
+    if not w or not w:IsShown() or not w.chartPanel then return end
+    for k, btn in pairs(w.tfBtns) do
+        btn:SetActive(w.chartTF == k)
+    end
+    local entry = w.chartItemID and C.GetItemEntry(w.chartItemID) or nil
+    w.title:SetText(entry and (entry.name or ("Item #" .. entry.itemID)) or "SWEEP CHART")
+    if w.renderChart then
+        w.renderChart()
+    end
+end
+
+function P.RefreshPopouts()
+    for _, w in ipairs(popoutWindows) do
+        if w and w:IsShown() then
+            RefreshPopoutWindow(w)
+        end
+    end
+end
+
+local function NextTimeframe(tf)
+    if tf == "15M" then return "1H" end
+    if tf == "1H" then return "4H" end
+    if tf == "4H" then return "1D" end
+    return "15M"
+end
+
+local function BuildChartPanel(parent, hostState, opts)
+    opts = opts or {}
     local p = CreateFrame("Frame", nil, parent)
-    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetPoint("TOPLEFT", opts.offsetX or 14, opts.offsetY or -72)
     p:SetSize(532, 326)
-    p:Hide()
+    if opts.startHidden ~= false then
+        p:Hide()
+    end
+
+    local function TriggerRefresh()
+        if hostState.isPopout then
+            RefreshPopoutWindow(hostState)
+        else
+            P.RefreshLedger()
+        end
+    end
 
     -- Top item switcher & last price header
     local prevBtn = T.CreateButton(p, "<", 22, 22, "default")
     prevBtn:SetPoint("TOPLEFT", 0, -2)
-    prevBtn:SetScript("OnClick", function() CycleChartItem(rootFrame, -1) end)
+    prevBtn:SetScript("OnClick", function() CycleChartItem(hostState, -1, TriggerRefresh) end)
 
     local pill = CreateFrame("Button", nil, p, "BackdropTemplate")
     pill:SetSize(232, 24)
@@ -854,10 +897,10 @@ local function BuildChartPanel(parent, rootFrame)
     T.ApplyBox(pill, U.Colors.panelAlt, U.Colors.borderSoft, T.ROW_BACKDROP)
     pill:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
-            local id = rootFrame.chartItemID or E.GetDisplayItemID()
-            if id then P.ShowItemSettings(id, rootFrame) end
+            local id = hostState.chartItemID or E.GetDisplayItemID()
+            if id then P.ShowItemSettings(id, hostState) end
         else
-            CycleChartItem(rootFrame, 1)
+            CycleChartItem(hostState, 1, TriggerRefresh)
         end
     end)
 
@@ -872,7 +915,7 @@ local function BuildChartPanel(parent, rootFrame)
 
     local nextBtn = T.CreateButton(p, ">", 22, 22, "default")
     nextBtn:SetPoint("LEFT", pill, "RIGHT", 4, 0)
-    nextBtn:SetScript("OnClick", function() CycleChartItem(rootFrame, 1) end)
+    nextBtn:SetScript("OnClick", function() CycleChartItem(hostState, 1, TriggerRefresh) end)
 
     local headerStats = T.CreateText(p, 10, { 0.90, 0.84, 0.72, 1 }, "RIGHT", "MIDDLE")
     headerStats:SetPoint("TOPRIGHT", -2, -6)
@@ -1046,15 +1089,43 @@ local function BuildChartPanel(parent, rootFrame)
         p.volBars[i .. "_cap"] = cap
     end
 
-    -- Bottom summary strip + Scan button
+    -- Bottom summary strip + Scan & Pop Out / Clone buttons
     p.footStats = T.CreateText(p, 8, { 0.82, 0.76, 0.64, 1 }, "LEFT", "MIDDLE")
     p.footStats:SetPoint("TOPLEFT", 4, -310)
-    p.footStats:SetWidth(452)
+    p.footStats:SetWidth(404)
 
-    local scanNowBtn = T.CreateButton(p, "Scan", 64, 20, "gold")
-    scanNowBtn:SetPoint("TOPRIGHT", 0, -306)
+    local popOutBtn = T.CreateButton(p, opts.isPopout and "Clone" or "Pop Out", 62, 20, "default")
+    popOutBtn:SetPoint("TOPRIGHT", 0, -306)
+    popOutBtn:SetScript("OnClick", function()
+        local id = hostState.chartItemID or E.GetDisplayItemID()
+        local tf = opts.isPopout and NextTimeframe(hostState.chartTF or "15M") or (hostState.chartTF or "15M")
+        P.PopOutChart(id, tf, hostState)
+    end)
+    popOutBtn:SetScript("OnEnter", function(self)
+        if self:IsEnabled() then
+            self:SetBackdropColor(self._hoverBg[1], self._hoverBg[2], self._hoverBg[3], self._hoverBg[4] or 1)
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if opts.isPopout then
+            GameTooltip:AddLine("Clone Chart Window", 1.00, 0.84, 0.36)
+            GameTooltip:AddLine("Opens another live window on the next timeframe.", 0.90, 0.84, 0.72)
+        else
+            GameTooltip:AddLine("Pop Out Live Chart", 1.00, 0.84, 0.36)
+            GameTooltip:AddLine("Detach this graph into its own movable window.", 0.90, 0.84, 0.72)
+            GameTooltip:AddLine("Open multiple windows to watch several items or timeframes at once.", 0.76, 0.70, 0.58, true)
+        end
+        GameTooltip:Show()
+    end)
+    popOutBtn:SetScript("OnLeave", function(self)
+        self:SetBackdropColor(self._baseBg[1], self._baseBg[2], self._baseBg[3], self._baseBg[4] or 1)
+        GameTooltip:Hide()
+    end)
+    p.popOutBtn = popOutBtn
+
+    local scanNowBtn = T.CreateButton(p, "Scan", 52, 20, "gold")
+    scanNowBtn:SetPoint("RIGHT", popOutBtn, "LEFT", -4, 0)
     scanNowBtn:SetScript("OnClick", function()
-        local id = rootFrame.chartItemID or E.GetDisplayItemID()
+        local id = hostState.chartItemID or E.GetDisplayItemID()
         if id then
             E.SendNextScan(id)
         end
@@ -1857,19 +1928,15 @@ local function RefreshGoldTab(f)
     end
 end
 
-local function RefreshChartTab(f)
-    local p = f.chartPanel
-    for k, btn in pairs(f.tfBtns) do
-        btn:SetActive(f.chartTF == k)
-    end
-
+local function RenderChartPanel(p, hostState)
     local wl = C.db and C.db.watchlist or {}
-    local itemID = f.chartItemID
+    local itemID = hostState.chartItemID
     if not itemID or not C.GetItemEntry(itemID) then
         itemID = E.GetDisplayItemID() or (wl[1] and wl[1].itemID)
-        f.chartItemID = itemID
+        hostState.chartItemID = itemID
     end
 
+    local tf = hostState.chartTF or "15M"
     local entry = itemID and C.GetItemEntry(itemID) or nil
     p.scanNowBtn:SetEnabled(entry ~= nil and E.ahOpen and E.state == E.STATE_IDLE)
 
@@ -1908,7 +1975,7 @@ local function RefreshChartTab(f)
     end
     p.itemName:SetText(nameStr)
 
-    local series = C.GetPriceCandles(entry.itemID, f.chartTF, MAX_CANDLES)
+    local series = C.GetPriceCandles(entry.itemID, tf, MAX_CANDLES)
     local candles = series.candles
     local n = #candles
     p.chartEmpty:SetShown(n == 0)
@@ -1917,7 +1984,7 @@ local function RefreshChartTab(f)
         p.headerStats:SetText(string.format("%sFloor%s %s",
             U.Colors.textDim, U.Colors.endc,
             floor > 0 and U.FormatMoneyShort(floor) or (U.Colors.textMute .. "unset" .. U.Colors.endc)))
-        p.ohlcText:SetText(U.Colors.textMute .. "Waiting for AH scan samples (" .. f.chartTF .. ")..." .. U.Colors.endc)
+        p.ohlcText:SetText(U.Colors.textMute .. "Waiting for AH scan samples (" .. tf .. ")..." .. U.Colors.endc)
         p.footStats:SetText(string.format("%sFloor:%s %s (%s)   %sMax:%s %s",
             U.Colors.textDim, U.Colors.endc, floor > 0 and U.FormatMoneyShort(floor) or "unset", floorSrc,
             U.Colors.textDim, U.Colors.endc, maxPrice > 0 and U.FormatMoneyShort(maxPrice) or "-"))
@@ -1940,7 +2007,7 @@ local function RefreshChartTab(f)
         U.Colors.textMute, U.Colors.endc, U.FormatMoneyShort(lastC.h),
         U.Colors.textMute, U.Colors.endc, U.FormatMoneyShort(lastC.l),
         U.Colors.textMute, U.Colors.endc, (lastC.c >= lastC.o) and U.Colors.hit or U.Colors.lost, U.FormatMoneyShort(lastC.c), U.Colors.endc,
-        U.Colors.textMute, f.chartTF, U.Colors.endc))
+        U.Colors.textMute, tf, U.Colors.endc))
 
     -- Auto-scale Y axis to include all candles plus Floor and Max Buy lines
     local minP, maxP = series.minL, series.maxH
@@ -2048,7 +2115,7 @@ local function RefreshChartTab(f)
         local centerX = x + math.floor(slotW * 0.5)
 
         local cf = p.candles[i]
-        cf._data = { candle = c, tf = f.chartTF, floor = floor, maxPrice = maxPrice }
+        cf._data = { candle = c, tf = tf, floor = floor, maxPrice = maxPrice }
         cf:ClearAllPoints()
         cf:SetPoint("BOTTOMLEFT", x, plotBaseY)
         cf:SetSize(slotW, plotH)
@@ -2091,9 +2158,9 @@ local function RefreshChartTab(f)
         end
     end
 
-    p.xStartLbl:SetText(U.FormatCandleTime(candles[1].t, f.chartTF))
-    p.xMidLbl:SetText(n >= 3 and U.FormatCandleTime(candles[math.ceil(n / 2)].t, f.chartTF) or "")
-    p.xEndLbl:SetText(U.FormatCandleTime(candles[n].t, f.chartTF))
+    p.xStartLbl:SetText(U.FormatCandleTime(candles[1].t, tf))
+    p.xMidLbl:SetText(n >= 3 and U.FormatCandleTime(candles[math.ceil(n / 2)].t, tf) or "")
+    p.xEndLbl:SetText(U.FormatCandleTime(candles[n].t, tf))
 
     p.footStats:SetText(string.format(
         "%sHigh:%s %s   %sLow:%s %s   %sAvg:%s %s   %sFloor:%s %s (%s)   %sBuy-zone:%s %d/%d",
@@ -2104,7 +2171,132 @@ local function RefreshChartTab(f)
         U.Colors.buy, U.Colors.endc, series.buyZoneCount, n))
 end
 
+local function RefreshChartTab(f)
+    for k, btn in pairs(f.tfBtns) do
+        btn:SetActive(f.chartTF == k)
+    end
+    RenderChartPanel(f.chartPanel, f)
+end
+
+local function AcquirePopoutWindow()
+    -- Reuse a hidden window from the pool first
+    for _, w in ipairs(popoutWindows) do
+        if not w:IsShown() then
+            return w
+        end
+    end
+    if #popoutWindows >= 12 then
+        -- Recycle oldest visible window if cap reached
+        return popoutWindows[1]
+    end
+
+    popoutCounter = popoutCounter + 1
+    local w = CreateFrame("Frame", "SweepChartPopout" .. popoutCounter, UIParent, "BackdropTemplate")
+    w:SetSize(556, 378)
+    w:SetFrameStrata("DIALOG")
+    w:SetMovable(true)
+    w:EnableMouse(true)
+    w:SetClampedToScreen(true)
+    w:RegisterForDrag("LeftButton")
+    w:SetScript("OnDragStart", function(self)
+        self:Raise()
+        self:StartMoving()
+    end)
+    w:SetScript("OnDragStop", w.StopMovingOrSizing)
+    w:SetScript("OnMouseDown", function(self) self:Raise() end)
+    T.ApplyOuterFrame(w)
+    w.isPopout = true
+    w.chartTF = "15M"
+
+    local title = T.CreateText(w, 12, { 1.00, 0.84, 0.36, 1 }, "LEFT", "MIDDLE")
+    title:SetPoint("TOPLEFT", 16, -15)
+    title:SetWidth(275)
+    w.title = title
+
+    local closeBtn = T.CreateButton(w, "X", 22, 20, "default")
+    closeBtn:SetPoint("TOPRIGHT", -12, -12)
+    closeBtn:SetScript("OnClick", function() w:Hide() end)
+
+    local clearBtn = T.CreateButton(w, "Clear", 50, 20, "red")
+    clearBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
+    clearBtn:SetScript("OnClick", function()
+        if w.chartItemID then
+            C.ClearPriceCandles(w.chartItemID)
+            P.RefreshLedger()
+        end
+    end)
+
+    w.tfBtns = {}
+    local tfs = { "15M", "1H", "4H", "1D" }
+    local prevTf = nil
+    for i = #tfs, 1, -1 do
+        local tf = tfs[i]
+        local b = T.CreateToggleButton(w, tf, 34, 20)
+        if not prevTf then
+            b:SetPoint("RIGHT", clearBtn, "LEFT", -8, 0)
+        else
+            b:SetPoint("RIGHT", prevTf, "LEFT", -3, 0)
+        end
+        b:SetScript("OnClick", function()
+            w.chartTF = tf
+            RefreshPopoutWindow(w)
+        end)
+        w.tfBtns[tf] = b
+        prevTf = b
+    end
+
+    local div = T.CreateDivider(w, false, 1)
+    div:SetPoint("TOPLEFT", 14, -38)
+    div:SetPoint("TOPRIGHT", -14, -38)
+
+    w.chartPanel = BuildChartPanel(w, w, { offsetX = 12, offsetY = -42, startHidden = false, isPopout = true })
+    w.renderChart = function()
+        RenderChartPanel(w.chartPanel, w)
+    end
+
+    popoutWindows[#popoutWindows + 1] = w
+    return w
+end
+
+function P.PopOutChart(itemID, tf, anchor)
+    local wl = C.db and C.db.watchlist or {}
+    itemID = itemID or E.GetDisplayItemID() or (wl[1] and wl[1].itemID)
+    tf = tf or "15M"
+
+    local w = AcquirePopoutWindow()
+    w.chartItemID = itemID
+    w.chartTF = tf
+
+    -- Cascade open popouts diagonally so multiple charts stay visible
+    local openCount = 0
+    for _, pw in ipairs(popoutWindows) do
+        if pw ~= w and pw:IsShown() then
+            openCount = openCount + 1
+        end
+    end
+    local step = openCount % 6
+    w:ClearAllPoints()
+    if anchor then
+        w:SetPoint("CENTER", anchor, "CENTER", 24 + step * 26, -24 - step * 26)
+    else
+        w:SetPoint("CENTER", UIParent, "CENTER", -180 + step * 28, 80 - step * 28)
+    end
+    w:Show()
+    w:Raise()
+    RefreshPopoutWindow(w)
+    return w
+end
+
+function P.CloseAllPopouts()
+    for _, w in ipairs(popoutWindows) do
+        if w and w:IsShown() then
+            w:Hide()
+        end
+    end
+end
+
 function P.RefreshLedger()
+    P.RefreshPopouts()
     if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
     local f = ledgerFrame
 
