@@ -1,1 +1,79 @@
-# Sweep
+# Sweep — Commodity Sniper Console
+
+A lightweight commodity Auction House sniper console for **World of Warcraft Forever** (`Interface: 16001`).
+
+**Sweep** continuously scans a watchlist of stackable (commodity) items and guides you through a fast, safe 2-tap buying flow whenever listings drop below your target price.
+
+## Compatibility
+
+- **Client:** WoW Forever (`## Interface: 16001`)
+- **API:** Modern `C_AuctionHouse` commodity API with full copper precision, `separateOwnerItems = true` (skips your own auctions), and throttling via `C_AuctionHouse.IsThrottledMessageSystemReady()`
+- **Optional Integrations:** `Auctionator` and `TradeSkillMaster` (`DBMarket`) for automatic Floor market-price lookups
+
+## Quick Start
+
+1. Open the Auction House — **Sweep** auto-opens (or click the **SWEEP** button on the AH frame, or type `/sweep` / `/sw`).
+2. Right-click any watchlist row (or click its gear icon) to configure:
+   - **Floor override:** Normal market price (e.g., `4s96c`, `1g25s`). Leave blank (`0`) for auto (Auctionator → TSM → lowest 25th-percentile price seen on the AH).
+   - **Max % of floor:** Highest price you're willing to pay as a percentage of Floor (e.g., `75`% of `4s96c` = `3s72c`).
+   - **Fixed Max price:** Optional hard copper cap instead of a percentage (`0` to use `Max %`).
+   - **Target qty (`X/N`):** Displayed depth denominator (`Under max X/N`).
+   - **Min trigger qty:** Minimum units priced `<= Max` required to trigger a `HIT`.
+   - **Max sweep qty:** Maximum units Sweep will buy in a single purchase.
+   - **Tag:** Optional label (e.g., `bank`) shown on the watchlist row, live feed, and ledger.
+   - **Post floor %:** Safety floor percentage used by **POST** mode.
+3. Add items from the bottom **Add item** box using an item **name**, **itemID**, or **Shift-click** link. Use the checkboxes to toggle individual items on or off.
+
+## The 2-Tap Snipe Loop
+
+Because WoW requires a hardware click or keypress to confirm commodity purchases, Sweep automates scanning and leaves the buy triggers to you:
+
+1. **Scan (`AUTO-SCAN`):** Cycles through enabled watchlist items respecting Blizzard's throttle. Tracks depth (`Under max`, `within 5%`, `within 10%`), rolling latency (`search`, `price`, `buy` ms), and bar-chart history.
+2. **Hit:** When total quantity priced `<= Max` meets your **Min trigger qty**, Sweep plays a ping, logs `HIT sweep: ...` in the **LIVE FEED**, and highlights the top action button (`GET PRICE: ...`).
+3. **Tap 1 — Get Price:** Click the action button (or press your keybind) to call `C_AuctionHouse.StartCommoditiesPurchase`. The button shows `Getting price...`.
+   - **Safety guard:** When the server returns the real copper-precision price, Sweep verifies that it is still `<= Max` and within your gold. If the price jumped or sold out, it **auto-cancels**, logs `GONE`, and resumes scanning.
+4. **Tap 2 — Buy:** If the quote passes the check, the button turns green (`BUY ...`). Click or press again to call `C_AuctionHouse.ConfirmCommoditiesPurchase`. Successful buys are logged in the **LIVE FEED** and saved to the **LEDGER** with estimated profit vs. Floor.
+
+## Controls & Modes
+
+- **Keybindings (recommended):** Bind **Options → Keybindings → Sweep**:
+  - **Action:** Get Price / Confirm Buy (double-tap one key to snipe fast)
+  - **Release:** Cancel pending purchase and clear lock
+  - **Toggle:** Show or hide the Sweep console
+- **Release:** Cancels any pending price quote/purchase and unlocks the active item.
+- **AUTO-SCAN:** Continuously rotates through enabled watchlist items.
+- **SKIP SCAN:** While idle, pressing Action jumps straight to a `StartCommoditiesPurchase` quote on the selected item without waiting for a browse scan.
+- **LOCK ON:** Keeps re-scanning the item you just hit (up to `LOCKED x/8`) so you can catch follow-up cheap listings before rotating away.
+- **POST:** Switches the console to scan your bags for watched items and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus undercut, or Floor).
+- **LEDGER:** Opens your persistent buy/post history with totals and estimated profit (`SweepDB`).
+
+## Reading the Console
+
+- **Bar charts:** Gray (no deal), green (`HIT`), yellow (`NEAR`, within 5% above Max), orange (`CLOSE`, within 10% above Max). Top caps mark `HIT` (magenta), `BUY` (cyan), or `LOST`/`GONE` (red).
+- **Live Feed (newest on top):**
+  - `HIT` — deal found under Max
+  - `BUY` — purchase succeeded
+  - `GONE` — listing vanished or jumped above Max before the price quote returned
+  - `LOST` — purchase failed (someone bought it first)
+  - `POST` — item listed from bags
+
+## Slash Commands
+
+| Command | Action |
+|---|---|
+| `/sweep` or `/sw` | Toggle the sniper console |
+| `/sweep show` / `hide` | Show or hide the console |
+| `/sweep add <item>` | Add an item by name, itemID, or link |
+| `/sweep ledger` | Open the Ledger window |
+| `/sweep release` | Cancel pending purchase and release lock |
+| `/sweep reset` | Reset current session stats |
+| `/sweep autoshow` | Toggle auto-open/close with the Auction House |
+
+## Saved Variables
+
+- `SweepDB` (account-wide): watchlist, mode toggles, UI position/scale, defaults, and ledger history
+- `SweepCharDB` (per-character): reserved for character-specific data
+
+## Tips
+
+- The default starter watchlist ships with 6 sample items set to `manualFloor = 0`. Either let Auctionator/TSM/live scans populate their Floors or right-click each item to set your own Floor price before sniping.

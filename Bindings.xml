@@ -1,0 +1,11 @@
+<Bindings>
+	<Binding name="SWEEP_ACTION" category="Sweep" description="Snipe / confirm current Sweep deal">
+		Sweep_ActionClick()
+	</Binding>
+	<Binding name="SWEEP_RELEASE" category="Sweep" description="Release current Sweep lock / cancel pending purchase">
+		Sweep_ReleaseClick()
+	</Binding>
+	<Binding name="SWEEP_TOGGLE" category="Sweep" description="Show or hide the Sweep sniper console">
+		Sweep_ToggleConsole()
+	</Binding>
+</Bindings>

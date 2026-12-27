@@ -1,0 +1,152 @@
+local ADDON_NAME, ns = ...
+local U = ns.Util
+local C = ns.Config
+local E = ns.Engine
+local Con = ns.Console
+local T = ns.Theme
+
+-- Binding header labels for Blizzard Keybindings UI
+BINDING_HEADER_SWEEP = "Sweep"
+BINDING_NAME_SWEEP_ACTION = "Action (Get Price / Confirm Buy)"
+BINDING_NAME_SWEEP_RELEASE = "Release Lock / Cancel Purchase"
+BINDING_NAME_SWEEP_TOGGLE = "Toggle Sniper Console"
+
+function Sweep_ActionClick()
+    E.ActionClick()
+end
+
+function Sweep_ReleaseClick()
+    E.Release()
+end
+
+function Sweep_ToggleConsole()
+    Con.Toggle()
+end
+
+-- Small button attached to AuctionHouseFrame so you can always re-open Sweep
+local ahToggleBtn
+local function EnsureAHToggleButton()
+    if ahToggleBtn or not AuctionHouseFrame then return end
+    local btn = T.CreateButton(AuctionHouseFrame, "SWEEP", 72, 22, "purple")
+    btn:SetPoint("TOPRIGHT", AuctionHouseFrame, "TOPRIGHT", -34, -4)
+    btn:SetFrameLevel((AuctionHouseFrame:GetFrameLevel() or 1) + 10)
+    btn:SetScript("OnClick", function() Con.Toggle() end)
+    ahToggleBtn = btn
+end
+
+local eventFrame = CreateFrame("Frame", "SweepEventFrame")
+local EVENTS = {
+    "ADDON_LOADED",
+    "AUCTION_HOUSE_SHOW",
+    "AUCTION_HOUSE_CLOSED",
+    "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+    "COMMODITY_SEARCH_RESULTS_UPDATED",
+    "COMMODITY_PRICE_UPDATED",
+    "COMMODITY_PRICE_UNAVAILABLE",
+    "COMMODITY_PURCHASE_SUCCEEDED",
+    "COMMODITY_PURCHASE_FAILED",
+    "GET_ITEM_INFO_RECEIVED",
+}
+
+for _, ev in ipairs(EVENTS) do
+    pcall(eventFrame.RegisterEvent, eventFrame, ev)
+end
+
+eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
+    if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        C.Init()
+        E.Init()
+        Con.Build():Hide()
+        U.Print("loaded. Type " .. U.Colors.gold .. "/sweep" .. U.Colors.endc .. " or open the Auction House.")
+
+    elseif event == "AUCTION_HOUSE_SHOW" then
+        EnsureAHToggleButton()
+        E.OnAuctionHouseShow()
+        if C.db and C.db.ui.autoShowWithAH then
+            Con.Show()
+        end
+
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        E.OnAuctionHouseClosed()
+        if C.db and C.db.ui.autoShowWithAH then
+            Con.Hide()
+        end
+
+    elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY"
+        or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT"
+        or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED"
+        or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED"
+        or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
+        E.OnThrottleUpdate()
+
+    elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+        E.OnCommoditySearchResultsUpdated(arg1)
+
+    elseif event == "COMMODITY_PRICE_UPDATED" then
+        E.OnCommodityPriceUpdated(arg1, arg2)
+
+    elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+        E.OnCommodityPriceUnavailable()
+
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        E.OnCommodityPurchaseSucceeded()
+
+    elseif event == "COMMODITY_PURCHASE_FAILED" then
+        E.OnCommodityPurchaseFailed()
+
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if arg1 and arg2 and C.db then
+            local entry = C.GetItemEntry(arg1)
+            if entry then
+                local info = U.GetItemInfoSafe(arg1)
+                if info then
+                    entry.name = info.name
+                    entry.icon = info.texture
+                    E.Notify()
+                end
+            end
+        end
+    end
+end)
+
+-- Slash commands: /sweep and /sw
+SLASH_SWEEP1 = "/sweep"
+SLASH_SWEEP2 = "/sw"
+SlashCmdList["SWEEP"] = function(msg)
+    msg = U.Trim(tostring(msg or ""))
+    local cmd, rest = msg:match("^(%S+)%s*(.*)$")
+    cmd = (cmd or ""):lower()
+
+    if cmd == "" or cmd == "toggle" then
+        Con.Toggle()
+    elseif cmd == "show" then
+        Con.Show()
+    elseif cmd == "hide" then
+        Con.Hide()
+    elseif cmd == "add" and rest ~= "" then
+        local entry = C.AddItem(rest)
+        if entry then
+            E.SelectItem(entry.itemID)
+            if C_Item and C_Item.RequestLoadItemDataByID then
+                pcall(C_Item.RequestLoadItemDataByID, entry.itemID)
+            end
+        end
+    elseif cmd == "release" then
+        E.Release()
+    elseif cmd == "ledger" then
+        Con.Show()
+        ns.Popups.ToggleLedger(SweepConsoleFrame)
+    elseif cmd == "reset" then
+        E.ResetSession()
+        U.Print("Session stats reset.")
+    elseif cmd == "autoshow" then
+        C.db.ui.autoShowWithAH = not C.db.ui.autoShowWithAH
+        U.Print("Auto-show with AH: " .. (C.db.ui.autoShowWithAH and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
+    else
+        U.Print("Commands: /sweep [show|hide|add <item>|ledger|release|reset|autoshow]")
+    end
+end

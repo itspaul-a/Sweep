@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: |cffe879f9SWEEP|r |cff888899sniper console|r
+## Notes: Commodity Auction House sniper console for WoW Forever.
+## Author: Sweep
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## OptionalDeps: Auctionator, TradeSkillMaster
+## SavedVariables: SweepDB
+## SavedVariablesPerCharacter: SweepCharDB
+
+Core\Util.lua
+Core\Config.lua
+Core\Engine.lua
+UI\Theme.lua
+UI\BarChart.lua
+UI\Popups.lua
+UI\Console.lua
+Main.lua
