@@ -4,6 +4,16 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Mailbox Helper Button & Keybind
+
+### New Features
+- **`MAIL` header button (`UI/Console.lua`):** Turns on **Minimap Mailbox tracking** (`C_Minimap.SetTracking`) and **Soft-Target Interact** (`SoftTargetInteract = 3`, `SoftTargetInteractArc = 2`, `SoftTargetIconGameObject = 1`, `SoftTargetIconInteract = 1`, raising `SoftTargetInteractRange` to at least `30` without shrinking higher values).
+- **Live range detection (`Core/Engine.lua`, `Main.lua`):** Listens to `PLAYER_SOFT_INTERACT_CHANGED` and guards against secret values; when a mailbox is soft-targeted in front of you, the `MAIL` button turns green and displays your bound **Interact With Target** key (e.g. `MAIL [F]`) so a single keypress opens it.
+- **Keybind support (`Bindings.xml`, `Main.lua`):** Added **`Mailbox Helper (Track & Soft-Interact)`** (`SWEEP_MAIL`) under **Options → Keybindings → Sweep**.
+- **Tooltip & combat safety:** Hovering `MAIL` shows both the `SWEEP_MAIL` and `INTERACTTARGET` keybinds; CVar changes are skipped safely during combat lockdown.
+
+---
+
 ## 2026-12-27 — Ledger Progress Over Time & Best Scan Times
 
 ### New Features

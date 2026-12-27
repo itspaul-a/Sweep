@@ -125,8 +125,41 @@ function Con.Build()
     ledgerBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
     ledgerBtn:SetScript("OnClick", function() P.ToggleLedger(f) end)
 
+    local mailBtn = T.CreateButton(f, "MAIL", 74, 20, "default")
+    mailBtn:SetPoint("RIGHT", ledgerBtn, "LEFT", -6, 0)
+    mailBtn:SetScript("OnClick", function() E.MailHelperClick() end)
+    mailBtn:SetScript("OnEnter", function(self)
+        if self:IsEnabled() then
+            self:SetBackdropColor(self._hoverBg[1], self._hoverBg[2], self._hoverBg[3], self._hoverBg[4] or 1)
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        local mailKey = U.GetKeybindLabel("SWEEP_MAIL")
+        local intKey = U.GetKeybindLabel("INTERACTTARGET")
+        GameTooltip:AddLine("Mailbox Helper", 1.00, 0.84, 0.36)
+        GameTooltip:AddLine("Enables minimap mailbox tracking and soft-target interact.", 0.92, 0.88, 0.78, true)
+        if E.mailboxInRange then
+            GameTooltip:AddLine("Mailbox detected in front of you!", 0.35, 0.92, 0.50)
+        end
+        if intKey then
+            GameTooltip:AddLine("Interact key: [" .. intKey .. "] (opens nearest faced mailbox)", 0.35, 0.92, 0.50)
+        else
+            GameTooltip:AddLine("Bind Interact With Target in Options > Keybindings.", 0.95, 0.82, 0.40, true)
+        end
+        if mailKey then
+            GameTooltip:AddLine("Button keybind: [" .. mailKey .. "]", 0.82, 0.76, 0.62)
+        else
+            GameTooltip:AddLine("Tip: bind Mailbox Helper in Options > Keybindings > Sweep.", 0.72, 0.66, 0.54, true)
+        end
+        GameTooltip:Show()
+    end)
+    mailBtn:SetScript("OnLeave", function(self)
+        self:SetBackdropColor(self._baseBg[1], self._baseBg[2], self._baseBg[3], self._baseBg[4] or 1)
+        GameTooltip:Hide()
+    end)
+    f.mailBtn = mailBtn
+
     local bindHint = T.CreateText(f, 9, { 0.84, 0.74, 0.52, 1 }, "RIGHT", "MIDDLE")
-    bindHint:SetPoint("RIGHT", ledgerBtn, "LEFT", -10, 0)
+    bindHint:SetPoint("RIGHT", mailBtn, "LEFT", -10, 0)
     f.bindHint = bindHint
 
     local headerSep = T.CreateDivider(f, false, 1)
@@ -687,6 +720,28 @@ function Con.Refresh()
     SetStatusDotColor(f.statusDot, E.ahOpen and C.db.modes.autoScan)
     local key = U.GetKeybindLabel("SWEEP_ACTION")
     f.bindHint:SetText(key and ("[" .. key .. "]") or "")
+
+    -- Mailbox helper button state
+    if f.mailBtn then
+        if E.mailboxInRange then
+            local intKey = U.GetKeybindLabel("INTERACTTARGET")
+            f.mailBtn.label:SetText(intKey and ("MAIL [" .. intKey .. "]") or "MAIL!")
+            f.mailBtn:SetStyle(
+                { 0.08, 0.30, 0.14, 0.98 },
+                { 0.44, 0.86, 0.48, 1.00 },
+                { 0.12, 0.40, 0.20, 0.98 },
+                { 0.88, 1.00, 0.86, 1.00 }
+            )
+        else
+            f.mailBtn.label:SetText("MAIL")
+            f.mailBtn:SetStyle(
+                { 0.15, 0.11, 0.07, 0.96 },
+                { 0.56, 0.44, 0.25, 0.95 },
+                { 0.24, 0.18, 0.11, 0.98 },
+                { 0.88, 0.80, 0.64, 1.00 }
+            )
+        end
+    end
 
     -- Big Action Button (warm Warcraft state colors)
     local btnLabel, btnEnabled, btnKind = E.GetButtonInfo()

@@ -23,6 +23,7 @@ E.lastTimedOutPending = nil -- { pending, at } briefly retained in case a lagged
 E.pendingPost = nil      -- { itemID, name, qty, unitPrice, totalPrice, floor, tag, sentAt, needsConfirm }
 E.bagsDirty = true
 E.bagPostCache = nil
+E.mailboxInRange = false
 E.lockItemID = nil
 E.lockAttempts = 0
 E.scanIndex = 0
@@ -282,6 +283,108 @@ function E.OnAuctionHouseClosed()
     E.lockItemID = nil
     E.lockAttempts = 0
     SetState(E.STATE_IDLE, "Auction House closed.")
+    FireUpdate()
+end
+
+-- Soft-interact mailbox detection & tracking helper (WoW Forever 16001)
+local function IsMailboxName(name)
+    if type(issecretvalue) == "function" and issecretvalue(name) then
+        return false
+    end
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    local lower = name:lower()
+    if lower:find("mailbox", 1, true) then
+        return true
+    end
+    if type(MINIMAP_TRACKING_MAILBOX) == "string" and MINIMAP_TRACKING_MAILBOX ~= "" then
+        if lower:find(MINIMAP_TRACKING_MAILBOX:lower(), 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function E.RefreshSoftInteractState()
+    local inRange = false
+    if UnitName then
+        local ok, name = pcall(UnitName, "softinteract")
+        if ok and IsMailboxName(name) then
+            inRange = true
+        end
+    end
+    local changed = (inRange ~= E.mailboxInRange)
+    E.mailboxInRange = inRange
+    return changed
+end
+
+function E.OnSoftInteractChanged()
+    if E.RefreshSoftInteractState() then
+        FireUpdate()
+    end
+end
+
+function E.EnableMailboxTracking()
+    local tracked = false
+    local softOk = false
+    local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
+
+    -- Turn on Minimap Mailbox tracking so the nearest mailbox lights up
+    if C_Minimap and C_Minimap.GetNumTrackingTypes and C_Minimap.GetTrackingInfo and C_Minimap.SetTracking then
+        local okCount, num = pcall(C_Minimap.GetNumTrackingTypes)
+        if okCount and type(num) == "number" then
+            for i = 1, num do
+                local okInfo, info = pcall(C_Minimap.GetTrackingInfo, i)
+                if okInfo and type(info) == "table" and IsMailboxName(info.name) then
+                    if not info.active then
+                        pcall(C_Minimap.SetTracking, i, true)
+                    end
+                    tracked = true
+                    break
+                end
+            end
+        end
+    end
+
+    -- Enable Soft-Target Interact for game objects so Interact Key opens the mailbox
+    if not inCombat and SetCVar then
+        local ok1 = pcall(SetCVar, "SoftTargetInteract", 3)
+        pcall(SetCVar, "SoftTargetInteractArc", 2)
+        pcall(SetCVar, "SoftTargetIconGameObject", 1)
+        pcall(SetCVar, "SoftTargetIconInteract", 1)
+        if GetCVar then
+            local curRange = tonumber((select(2, pcall(GetCVar, "SoftTargetInteractRange")))) or 0
+            if curRange < 30 then
+                pcall(SetCVar, "SoftTargetInteractRange", 30)
+            end
+        end
+        softOk = ok1 and true or false
+    end
+
+    return tracked, softOk, inCombat
+end
+
+function E.MailHelperClick()
+    local _, _, inCombat = E.EnableMailboxTracking()
+    E.RefreshSoftInteractState()
+    local interactKey = U.GetKeybindLabel("INTERACTTARGET")
+
+    local msg
+    if inCombat then
+        msg = "Leave combat to enable mailbox soft-interact."
+    elseif E.mailboxInRange and interactKey then
+        msg = "Mailbox in range — press [" .. interactKey .. "] to open."
+    elseif E.mailboxInRange then
+        msg = "Mailbox in range! Bind Interact With Target in Options > Keybindings."
+    elseif interactKey then
+        msg = "Mailbox tracking + soft-interact ON — face a mailbox and press [" .. interactKey .. "]."
+    else
+        msg = "Mailbox tracking + soft-interact ON. Bind Interact With Target in Options > Keybindings."
+    end
+
+    E.statusText = msg
+    U.Print(msg)
     FireUpdate()
 end
 

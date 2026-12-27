@@ -40,6 +40,8 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
   - **Action:** Get Price / Confirm Buy (double-tap one key to snipe fast)
   - **Release:** Cancel pending purchase and clear lock
   - **Toggle:** Show or hide the Sweep console
+  - **Mailbox Helper:** Enable minimap mailbox tracking and soft-target interact
+- **MAIL:** Header button that turns on minimap mailbox tracking and WoW's soft-target interact (`SoftTargetInteract = 3` with GameObject icons). When you face a mailbox in range, the button lights up green with your bound **Interact With Target** key (e.g., `MAIL [F]`) so one keypress opens it.
 - **Release:** Cancels any pending price quote/purchase and unlocks the active item.
 - **AUTO-SCAN:** Continuously rotates through enabled watchlist items.
 - **SKIP SCAN:** While idle, pressing Action jumps straight to a `StartCommoditiesPurchase` quote on the selected item without waiting for a browse scan.

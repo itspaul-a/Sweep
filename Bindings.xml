@@ -8,4 +8,7 @@
 	<Binding name="SWEEP_TOGGLE" category="Sweep" description="Show or hide the Sweep sniper console">
 		Sweep_ToggleConsole()
 	</Binding>
+	<Binding name="SWEEP_MAIL" category="Sweep" description="Enable mailbox tracking &amp; soft-interact">
+		Sweep_MailClick()
+	</Binding>
 </Bindings>

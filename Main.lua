@@ -10,6 +10,7 @@ BINDING_HEADER_SWEEP = "Sweep"
 BINDING_NAME_SWEEP_ACTION = "Action (Get Price / Confirm Buy)"
 BINDING_NAME_SWEEP_RELEASE = "Release Lock / Cancel Purchase"
 BINDING_NAME_SWEEP_TOGGLE = "Toggle Sniper Console"
+BINDING_NAME_SWEEP_MAIL = "Mailbox Helper (Track & Soft-Interact)"
 
 function Sweep_ActionClick()
     E.ActionClick()
@@ -21,6 +22,10 @@ end
 
 function Sweep_ToggleConsole()
     Con.Toggle()
+end
+
+function Sweep_MailClick()
+    E.MailHelperClick()
 end
 
 -- Small button attached to AuctionHouseFrame so you can always re-open Sweep
@@ -52,6 +57,7 @@ local EVENTS = {
     "AUCTION_HOUSE_AUCTION_CREATED",
     "AUCTION_HOUSE_SHOW_ERROR",
     "BAG_UPDATE_DELAYED",
+    "PLAYER_SOFT_INTERACT_CHANGED",
     "GET_ITEM_INFO_RECEIVED",
 }
 
@@ -109,6 +115,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
 
     elseif event == "BAG_UPDATE_DELAYED" then
         E.MarkBagsDirty()
+
+    elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
+        E.OnSoftInteractChanged(arg1, arg2)
 
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if arg1 and arg2 and C.db then
