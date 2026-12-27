@@ -558,6 +558,10 @@ function E.ProcessSearchResults(itemID, results)
     st.lastResults = results
     E.activeItemID = itemID
 
+    if eval.lowestPrice > 0 then
+        C.RecordPriceSample(itemID, eval.lowestPrice, eval.totalQty, eval.underMaxQty)
+    end
+
     local minQty = math.max(1, tonumber(entry.minQty) or C.db.defaults.minQty or 1)
     local nearLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.nearPct / 100)) + 0.5) or 0
     local closeLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.closePct / 100)) + 0.5) or 0
@@ -1106,10 +1110,21 @@ function E.GetBagPostCandidates(forceRefresh)
                     local itemMeta = U.GetItemInfoSafe(itemID)
                     local isCommodity = (not itemMeta) or itemMeta.isCommodity
                     local boundByLoc = false
-                    if ItemLocation and ItemLocation.CreateFromBagAndSlot and C_Item and C_Item.IsBound then
+                    if ItemLocation and ItemLocation.CreateFromBagAndSlot then
                         local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
-                        if loc and C_Item.IsBound(loc) then
-                            boundByLoc = true
+                        if loc then
+                            if C_Item and C_Item.IsBound then
+                                local okBound, b = pcall(C_Item.IsBound, loc)
+                                if okBound and b then
+                                    boundByLoc = true
+                                end
+                            end
+                            if C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus and Enum and Enum.ItemCommodityStatus then
+                                local okSt, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc)
+                                if okSt and status ~= nil and status ~= Enum.ItemCommodityStatus.Unknown then
+                                    isCommodity = (status == Enum.ItemCommodityStatus.Commodity)
+                                end
+                            end
                         end
                     end
                     if isCommodity and not boundByLoc then
@@ -1192,6 +1207,11 @@ function E.PostCommodity(candidate)
     local unitPrice = math.floor(candidate.postPrice)
     local ok, needsConfirm = pcall(C_AuctionHouse.PostCommodity, loc, duration, candidate.qty, unitPrice)
     if ok then
+        if needsConfirm and AuctionHouseFrame and AuctionHouseFrame.CommoditiesSellFrame
+            and AuctionHouseFrame.CommoditiesSellFrame.CachePendingPost then
+            pcall(AuctionHouseFrame.CommoditiesSellFrame.CachePendingPost,
+                AuctionHouseFrame.CommoditiesSellFrame, loc, duration, candidate.qty, unitPrice)
+        end
         E.pendingPost = {
             itemID = candidate.itemID,
             name = candidate.name,
@@ -1240,15 +1260,24 @@ function E.OnAuctionCreated()
     FireUpdate()
 end
 
-function E.OnAuctionHouseError()
+function E.OnAuctionHouseError(errMsg)
     if E.pendingPost then
         local name = E.pendingPost.name or "item"
         E.pendingPost = nil
         E.bagsDirty = true
-        E.statusText = "Post failed for " .. name .. "."
-        U.Print(U.Colors.lost .. "Post failed for " .. name .. ".|r")
+        local suffix = (type(errMsg) == "string" and errMsg ~= "") and (": " .. errMsg) or "."
+        E.statusText = "Post failed for " .. name .. suffix
+        U.Print(U.Colors.lost .. "Post failed for " .. name .. suffix .. "|r")
         FireUpdate()
     end
+end
+
+function E.OnUIErrorMessage(_, errMsg)
+    if not E.pendingPost then return end
+    if type(issecretvalue) == "function" and issecretvalue(errMsg) then
+        errMsg = nil
+    end
+    E.OnAuctionHouseError(errMsg)
 end
 
 function E.GetButtonInfo()

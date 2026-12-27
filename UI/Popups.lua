@@ -151,6 +151,7 @@ end
 local ledgerFrame
 local LEDGER_ROWS = 16
 local MAX_DAILY_BARS = 30
+local MAX_CANDLES = 32
 local RECENT_DAY_ROWS = 4
 local TOP_HOUR_ROWS = 3
 
@@ -176,11 +177,13 @@ local function SetActiveTab(f, tabKey)
     f.tabProgress:SetActive(tabKey == "progress")
     f.tabBest:SetActive(tabKey == "best")
     f.tabGold:SetActive(tabKey == "gold")
+    f.tabChart:SetActive(tabKey == "chart")
 
     f.historyPanel:SetShown(tabKey == "history")
     f.progressPanel:SetShown(tabKey == "progress")
     f.bestPanel:SetShown(tabKey == "best")
     f.goldPanel:SetShown(tabKey == "gold")
+    f.chartPanel:SetShown(tabKey == "chart")
 
     local showRange = (tabKey == "progress" or tabKey == "gold")
     for _, btn in pairs(f.rangeBtns) do
@@ -188,6 +191,9 @@ local function SetActiveTab(f, tabKey)
     end
     for _, btn in pairs(f.metricBtns) do
         btn:SetShown(tabKey == "best")
+    end
+    for _, btn in pairs(f.tfBtns) do
+        btn:SetShown(tabKey == "chart")
     end
 
     if tabKey == "history" then
@@ -198,6 +204,9 @@ local function SetActiveTab(f, tabKey)
         f.clearBtn:Show()
     elseif tabKey == "gold" then
         f.clearBtn.label:SetText("Reset Gold")
+        f.clearBtn:Show()
+    elseif tabKey == "chart" then
+        f.clearBtn.label:SetText("Clear Chart")
         f.clearBtn:Show()
     else
         f.clearBtn:Hide()
@@ -810,6 +819,268 @@ local function BuildGoldPanel(parent)
     return p
 end
 
+local function CycleChartItem(f, dir)
+    if not C.db or #C.db.watchlist == 0 then return end
+    local wl = C.db.watchlist
+    local curID = f.chartItemID or E.GetDisplayItemID() or wl[1].itemID
+    local idx = 1
+    for i, e in ipairs(wl) do
+        if e.itemID == curID then
+            idx = i
+            break
+        end
+    end
+    idx = ((idx - 1 + dir) % #wl) + 1
+    f.chartItemID = wl[idx].itemID
+    E.SelectItem(f.chartItemID)
+    P.RefreshLedger()
+end
+
+local function BuildChartPanel(parent, rootFrame)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+    p:Hide()
+
+    -- Top item switcher & last price header
+    local prevBtn = T.CreateButton(p, "<", 22, 22, "default")
+    prevBtn:SetPoint("TOPLEFT", 0, -2)
+    prevBtn:SetScript("OnClick", function() CycleChartItem(rootFrame, -1) end)
+
+    local pill = CreateFrame("Button", nil, p, "BackdropTemplate")
+    pill:SetSize(232, 24)
+    pill:SetPoint("LEFT", prevBtn, "RIGHT", 4, 0)
+    pill:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    T.ApplyBox(pill, U.Colors.panelAlt, U.Colors.borderSoft, T.ROW_BACKDROP)
+    pill:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            local id = rootFrame.chartItemID or E.GetDisplayItemID()
+            if id then P.ShowItemSettings(id, rootFrame) end
+        else
+            CycleChartItem(rootFrame, 1)
+        end
+    end)
+
+    local pSlot, pIcon = T.CreateIconSlot(pill, 18)
+    pSlot:SetPoint("LEFT", 4, 0)
+    p.itemIcon = pIcon
+
+    local pName = T.CreateText(pill, 10, { 1.00, 0.92, 0.74, 1 }, "LEFT", "MIDDLE")
+    pName:SetPoint("LEFT", pSlot, "RIGHT", 6, 0)
+    pName:SetWidth(196)
+    p.itemName = pName
+
+    local nextBtn = T.CreateButton(p, ">", 22, 22, "default")
+    nextBtn:SetPoint("LEFT", pill, "RIGHT", 4, 0)
+    nextBtn:SetScript("OnClick", function() CycleChartItem(rootFrame, 1) end)
+
+    local headerStats = T.CreateText(p, 10, { 0.90, 0.84, 0.72, 1 }, "RIGHT", "MIDDLE")
+    headerStats:SetPoint("TOPRIGHT", -2, -6)
+    headerStats:SetWidth(240)
+    p.headerStats = headerStats
+
+    -- Main Candlestick Chart Canvas
+    local canvas = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    canvas:SetPoint("TOPLEFT", 0, -32)
+    canvas:SetSize(532, 204)
+    T.ApplyBox(canvas, { 0.045, 0.035, 0.025, 0.98 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+    p.canvas = canvas
+
+    -- OHLC live readout inside top-left of canvas
+    p.ohlcText = T.CreateText(canvas, 8, { 0.84, 0.78, 0.66, 1 }, "LEFT", "MIDDLE")
+    p.ohlcText:SetPoint("TOPLEFT", 10, -6)
+    p.ohlcText:SetWidth(452)
+
+    -- Buy-zone translucent green band under Max line
+    local buyZone = canvas:CreateTexture(nil, "BACKGROUND", nil, 0)
+    buyZone:SetTexture("Interface\\Buttons\\WHITE8X8")
+    buyZone:SetVertexColor(0.20, 0.78, 0.42, 0.07)
+    buyZone:Hide()
+    p.buyZone = buyZone
+
+    -- Right Y-axis gridlines & labels (plot area: x=10..462, y=22..180, h=158)
+    p.gridLines = {}
+    p.yLabels = {}
+    for i = 1, 4 do
+        local frac = (i - 1) / 3
+        local gy = 22 + math.floor(frac * 158)
+        local line = canvas:CreateTexture(nil, "BACKGROUND", nil, 1)
+        line:SetTexture("Interface\\Buttons\\WHITE8X8")
+        line:SetVertexColor(0.56, 0.44, 0.24, i == 1 and 0.42 or 0.18)
+        line:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 10, gy)
+        line:SetSize(452, 1)
+        p.gridLines[i] = line
+
+        local lbl = T.CreateText(canvas, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+        lbl:SetPoint("LEFT", line, "RIGHT", 6, 0)
+        lbl:SetWidth(58)
+        p.yLabels[i] = lbl
+    end
+
+    -- Floor reference line & pill tag (gold)
+    local floorLine = canvas:CreateTexture(nil, "OVERLAY", nil, 1)
+    floorLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    floorLine:SetVertexColor(1.00, 0.84, 0.28, 0.90)
+    floorLine:SetHeight(1)
+    floorLine:Hide()
+    p.floorLine = floorLine
+
+    local floorTag = CreateFrame("Frame", nil, canvas, "BackdropTemplate")
+    floorTag:SetSize(60, 14)
+    floorTag:SetFrameLevel(canvas:GetFrameLevel() + 4)
+    T.ApplyBox(floorTag, { 0.34, 0.24, 0.06, 0.98 }, U.Colors.borderGold, T.ROW_BACKDROP)
+    floorTag.txt = T.CreateText(floorTag, 7, { 1.00, 0.88, 0.42, 1 }, "CENTER", "MIDDLE")
+    floorTag.txt:SetAllPoints()
+    floorTag:Hide()
+    p.floorTag = floorTag
+
+    -- Max Buy reference line & pill tag (teal/cyan)
+    local maxLine = canvas:CreateTexture(nil, "OVERLAY", nil, 1)
+    maxLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    maxLine:SetVertexColor(0.32, 0.88, 0.78, 0.86)
+    maxLine:SetHeight(1)
+    maxLine:Hide()
+    p.maxLine = maxLine
+
+    local maxTag = CreateFrame("Frame", nil, canvas, "BackdropTemplate")
+    maxTag:SetSize(60, 14)
+    maxTag:SetFrameLevel(canvas:GetFrameLevel() + 4)
+    T.ApplyBox(maxTag, { 0.06, 0.22, 0.20, 0.98 }, { 0.34, 0.86, 0.76, 0.95 }, T.ROW_BACKDROP)
+    maxTag.txt = T.CreateText(maxTag, 7, { 0.56, 0.98, 0.90, 1 }, "CENTER", "MIDDLE")
+    maxTag.txt:SetAllPoints()
+    maxTag:Hide()
+    p.maxTag = maxTag
+
+    -- Candlestick columns
+    p.candles = {}
+    for i = 1, MAX_CANDLES do
+        local hit = CreateFrame("Frame", nil, canvas)
+        hit:SetFrameLevel(canvas:GetFrameLevel() + 2)
+
+        local wick = hit:CreateTexture(nil, "ARTWORK", nil, 1)
+        wick:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hit.wick = wick
+
+        local body = hit:CreateTexture(nil, "ARTWORK", nil, 2)
+        body:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hit.body = body
+
+        local dipDot = hit:CreateTexture(nil, "OVERLAY", nil, 3)
+        dipDot:SetTexture("Interface\\Buttons\\WHITE8X8")
+        dipDot:SetVertexColor(1.00, 0.84, 0.32, 0.98)
+        dipDot:Hide()
+        hit.dipDot = dipDot
+
+        local hl = hit:CreateTexture(nil, "OVERLAY", nil, 0)
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.12)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        AttachBarHover(hit, function(meta)
+            local c = meta.candle
+            GameTooltip:AddLine(U.FormatCandleTimestamp(c.t, meta.tf), 1.00, 0.84, 0.36)
+            GameTooltip:AddLine("Open:  " .. U.FormatMoney(c.o), 0.92, 0.88, 0.78)
+            GameTooltip:AddLine("High:  " .. U.FormatMoney(c.h), 0.92, 0.88, 0.78)
+            GameTooltip:AddLine("Low:   " .. U.FormatMoney(c.l), 0.92, 0.88, 0.78)
+            local cc = (c.c >= c.o) and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine("Close: " .. cc .. U.FormatMoney(c.c) .. U.Colors.endc)
+            if meta.floor > 0 then
+                local fp = (c.c - meta.floor) / meta.floor
+                local fc = c.c <= meta.floor and U.Colors.hit or U.Colors.close
+                GameTooltip:AddLine("vs Floor: " .. fc .. U.FormatPct(fp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.floor) .. ")")
+            end
+            if meta.maxPrice > 0 then
+                local mp = (c.l - meta.maxPrice) / meta.maxPrice
+                local mc = c.l <= meta.maxPrice and U.Colors.hit or U.Colors.textDim
+                GameTooltip:AddLine("Low vs Max: " .. mc .. U.FormatPct(mp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.maxPrice) .. ")")
+            end
+            GameTooltip:AddLine(string.format("Scans: %d   Supply: %d", c.v or 0, c.q or 0), 0.76, 0.70, 0.58)
+            if (c.u or 0) > 0 then
+                GameTooltip:AddLine(string.format("Buy-zone peak: %d under Max", c.u), 0.35, 0.92, 0.50)
+            end
+        end)
+
+        hit:Hide()
+        p.candles[i] = hit
+    end
+
+    p.xStartLbl = T.CreateText(canvas, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    p.xStartLbl:SetPoint("BOTTOMLEFT", 10, 5)
+    p.xMidLbl = T.CreateText(canvas, 8, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.xMidLbl:SetPoint("BOTTOM", canvas, "BOTTOMLEFT", 236, 5)
+    p.xEndLbl = T.CreateText(canvas, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.xEndLbl:SetPoint("BOTTOMRIGHT", -72, 5)
+
+    p.chartEmpty = T.CreateText(canvas, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.chartEmpty:SetPoint("CENTER", -28, 0)
+    p.chartEmpty:SetText("No candles recorded for this item yet — scan at the AH.")
+
+    -- Sub-chart: Scan Activity / Buy-Zone Dips
+    local volCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    volCard:SetPoint("TOPLEFT", 0, -242)
+    volCard:SetSize(532, 60)
+    T.ApplyBox(volCard, { 0.052, 0.040, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+    p.volCard = volCard
+
+    local volTitle = T.CreateText(volCard, 8, { 0.92, 0.76, 0.42, 1 }, "LEFT", "MIDDLE")
+    volTitle:SetPoint("TOPLEFT", 10, -5)
+    volTitle:SetText("SCAN ACTIVITY & BUY-ZONE DIPS")
+
+    local volLegend = T.CreateText(volCard, 8, { 0.76, 0.70, 0.58, 1 }, "RIGHT", "MIDDLE")
+    volLegend:SetPoint("TOPRIGHT", -10, -5)
+    volLegend:SetText("|cff4ade80Bull|r  |cffef5350Bear|r  |cffffd24dFloor|r  |cff5eead4Max|r")
+
+    p.volBars = {}
+    for i = 1, MAX_CANDLES do
+        local bar = volCard:CreateTexture(nil, "ARTWORK")
+        bar:SetTexture("Interface\\Buttons\\WHITE8X8")
+        bar:Hide()
+        p.volBars[i] = bar
+
+        local cap = volCard:CreateTexture(nil, "OVERLAY")
+        cap:SetTexture("Interface\\Buttons\\WHITE8X8")
+        cap:SetVertexColor(1.00, 0.84, 0.30, 0.98)
+        cap:Hide()
+        p.volBars[i .. "_cap"] = cap
+    end
+
+    -- Bottom summary strip + Scan button
+    p.footStats = T.CreateText(p, 8, { 0.82, 0.76, 0.64, 1 }, "LEFT", "MIDDLE")
+    p.footStats:SetPoint("TOPLEFT", 4, -310)
+    p.footStats:SetWidth(452)
+
+    local scanNowBtn = T.CreateButton(p, "Scan", 64, 20, "gold")
+    scanNowBtn:SetPoint("TOPRIGHT", 0, -306)
+    scanNowBtn:SetScript("OnClick", function()
+        local id = rootFrame.chartItemID or E.GetDisplayItemID()
+        if id then
+            E.SendNextScan(id)
+        end
+    end)
+    p.scanNowBtn = scanNowBtn
+
+    return p
+end
+
+function P.ShowLedgerTab(anchor, tabKey)
+    if not ledgerFrame then
+        P.ToggleLedger(anchor)
+    else
+        ledgerFrame:ClearAllPoints()
+        if anchor then
+            ledgerFrame:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+        else
+            ledgerFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        end
+        ledgerFrame:Show()
+    end
+    if ledgerFrame and tabKey then
+        SetActiveTab(ledgerFrame, tabKey)
+    end
+end
+
 function P.ToggleLedger(anchor)
     if ledgerFrame and ledgerFrame:IsShown() then
         ledgerFrame:Hide()
@@ -848,6 +1119,9 @@ function P.ToggleLedger(anchor)
                 C.ClearTimeStats()
             elseif f.activeTab == "gold" then
                 C.ClearGoldHistory()
+            elseif f.activeTab == "chart" then
+                local id = f.chartItemID or E.GetDisplayItemID()
+                if id then C.ClearPriceCandles(id) end
             else
                 C.ClearLedger()
             end
@@ -860,21 +1134,25 @@ function P.ToggleLedger(anchor)
         div:SetPoint("TOPRIGHT", -14, -38)
 
         -- Tab buttons
-        f.tabHistory = T.CreateToggleButton(f, "HISTORY", 76, 22)
+        f.tabHistory = T.CreateToggleButton(f, "HISTORY", 66, 22)
         f.tabHistory:SetPoint("TOPLEFT", 14, -44)
         f.tabHistory:SetScript("OnClick", function() SetActiveTab(f, "history") end)
 
-        f.tabProgress = T.CreateToggleButton(f, "PROGRESS", 80, 22)
-        f.tabProgress:SetPoint("LEFT", f.tabHistory, "RIGHT", 5, 0)
+        f.tabProgress = T.CreateToggleButton(f, "PROGRESS", 72, 22)
+        f.tabProgress:SetPoint("LEFT", f.tabHistory, "RIGHT", 4, 0)
         f.tabProgress:SetScript("OnClick", function() SetActiveTab(f, "progress") end)
 
-        f.tabBest = T.CreateToggleButton(f, "BEST TIMES", 86, 22)
-        f.tabBest:SetPoint("LEFT", f.tabProgress, "RIGHT", 5, 0)
+        f.tabBest = T.CreateToggleButton(f, "BEST TIMES", 80, 22)
+        f.tabBest:SetPoint("LEFT", f.tabProgress, "RIGHT", 4, 0)
         f.tabBest:SetScript("OnClick", function() SetActiveTab(f, "best") end)
 
-        f.tabGold = T.CreateToggleButton(f, "GOLD", 64, 22)
-        f.tabGold:SetPoint("LEFT", f.tabBest, "RIGHT", 5, 0)
+        f.tabGold = T.CreateToggleButton(f, "GOLD", 52, 22)
+        f.tabGold:SetPoint("LEFT", f.tabBest, "RIGHT", 4, 0)
         f.tabGold:SetScript("OnClick", function() SetActiveTab(f, "gold") end)
+
+        f.tabChart = T.CreateToggleButton(f, "CHART", 58, 22)
+        f.tabChart:SetPoint("LEFT", f.tabGold, "RIGHT", 4, 0)
+        f.tabChart:SetScript("OnClick", function() SetActiveTab(f, "chart") end)
 
         -- Timeframe buttons (Progress tab)
         f.progressRange = 14
@@ -921,11 +1199,33 @@ function P.ToggleLedger(anchor)
         end)
         f.metricBtns.hitRate = btnRate
 
+        -- Candle timeframe buttons (Chart tab)
+        f.chartTF = "15M"
+        f.tfBtns = {}
+        local tfs = { "15M", "1H", "4H", "1D" }
+        local prevTf = nil
+        for i = #tfs, 1, -1 do
+            local tf = tfs[i]
+            local b = T.CreateToggleButton(f, tf, 36, 20)
+            if not prevTf then
+                b:SetPoint("TOPRIGHT", -14, -45)
+            else
+                b:SetPoint("RIGHT", prevTf, "LEFT", -4, 0)
+            end
+            b:SetScript("OnClick", function()
+                f.chartTF = tf
+                P.RefreshLedger()
+            end)
+            f.tfBtns[tf] = b
+            prevTf = b
+        end
+
         -- Sub-panels
         f.historyPanel = BuildHistoryPanel(f)
         f.progressPanel = BuildProgressPanel(f)
         f.bestPanel = BuildBestTimesPanel(f)
         f.goldPanel = BuildGoldPanel(f)
+        f.chartPanel = BuildChartPanel(f, f)
 
         ledgerFrame = f
         SetActiveTab(f, "history")
@@ -1557,6 +1857,253 @@ local function RefreshGoldTab(f)
     end
 end
 
+local function RefreshChartTab(f)
+    local p = f.chartPanel
+    for k, btn in pairs(f.tfBtns) do
+        btn:SetActive(f.chartTF == k)
+    end
+
+    local wl = C.db and C.db.watchlist or {}
+    local itemID = f.chartItemID
+    if not itemID or not C.GetItemEntry(itemID) then
+        itemID = E.GetDisplayItemID() or (wl[1] and wl[1].itemID)
+        f.chartItemID = itemID
+    end
+
+    local entry = itemID and C.GetItemEntry(itemID) or nil
+    p.scanNowBtn:SetEnabled(entry ~= nil and E.ahOpen and E.state == E.STATE_IDLE)
+
+    -- Reset drawables
+    for i = 1, MAX_CANDLES do
+        p.candles[i]:Hide()
+        p.volBars[i]:Hide()
+        p.volBars[i .. "_cap"]:Hide()
+    end
+    p.floorLine:Hide()
+    p.floorTag:Hide()
+    p.maxLine:Hide()
+    p.maxTag:Hide()
+    p.buyZone:Hide()
+
+    if not entry then
+        p.itemIcon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+        p.itemName:SetText("Watchlist empty")
+        p.headerStats:SetText("")
+        p.ohlcText:SetText("")
+        p.footStats:SetText("")
+        p.xStartLbl:SetText("")
+        p.xMidLbl:SetText("")
+        p.xEndLbl:SetText("")
+        for i = 1, 4 do p.yLabels[i]:SetText("") end
+        p.chartEmpty:Show()
+        return
+    end
+
+    local st = E.GetItemState(entry.itemID)
+    local maxPrice, floor, floorSrc = C.ComputeMaxPrice(entry, st)
+    p.itemIcon:SetTexture(entry.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    local nameStr = entry.name or ("Item #" .. entry.itemID)
+    if entry.tag and entry.tag ~= "" then
+        nameStr = nameStr .. " " .. U.Colors.tag .. entry.tag .. U.Colors.endc
+    end
+    p.itemName:SetText(nameStr)
+
+    local series = C.GetPriceCandles(entry.itemID, f.chartTF, MAX_CANDLES)
+    local candles = series.candles
+    local n = #candles
+    p.chartEmpty:SetShown(n == 0)
+
+    if n == 0 then
+        p.headerStats:SetText(string.format("%sFloor%s %s",
+            U.Colors.textDim, U.Colors.endc,
+            floor > 0 and U.FormatMoneyShort(floor) or (U.Colors.textMute .. "unset" .. U.Colors.endc)))
+        p.ohlcText:SetText(U.Colors.textMute .. "Waiting for AH scan samples (" .. f.chartTF .. ")..." .. U.Colors.endc)
+        p.footStats:SetText(string.format("%sFloor:%s %s (%s)   %sMax:%s %s",
+            U.Colors.textDim, U.Colors.endc, floor > 0 and U.FormatMoneyShort(floor) or "unset", floorSrc,
+            U.Colors.textDim, U.Colors.endc, maxPrice > 0 and U.FormatMoneyShort(maxPrice) or "-"))
+        p.xStartLbl:SetText("")
+        p.xMidLbl:SetText("")
+        p.xEndLbl:SetText("")
+        for i = 1, 4 do p.yLabels[i]:SetText("") end
+        return
+    end
+
+    local lastC = series.last
+    local chgCol = series.changeAbs >= 0 and U.Colors.hit or U.Colors.lost
+    p.headerStats:SetText(string.format("%s%s%s  %s%s%s",
+        U.Colors.text, U.FormatMoneyShort(lastC.c), U.Colors.endc,
+        chgCol, U.FormatPct(series.changePct, true), U.Colors.endc))
+
+    p.ohlcText:SetText(string.format(
+        "%sO%s %s   %sH%s %s   %sL%s %s   %sC%s %s%s%s   %s(%s)%s",
+        U.Colors.textMute, U.Colors.endc, U.FormatMoneyShort(lastC.o),
+        U.Colors.textMute, U.Colors.endc, U.FormatMoneyShort(lastC.h),
+        U.Colors.textMute, U.Colors.endc, U.FormatMoneyShort(lastC.l),
+        U.Colors.textMute, U.Colors.endc, (lastC.c >= lastC.o) and U.Colors.hit or U.Colors.lost, U.FormatMoneyShort(lastC.c), U.Colors.endc,
+        U.Colors.textMute, f.chartTF, U.Colors.endc))
+
+    -- Auto-scale Y axis to include all candles plus Floor and Max Buy lines
+    local minP, maxP = series.minL, series.maxH
+    if floor > 0 then
+        if floor < minP then minP = floor end
+        if floor > maxP then maxP = floor end
+    end
+    if maxPrice > 0 then
+        if maxPrice < minP then minP = maxPrice end
+        if maxPrice > maxP then maxP = maxPrice end
+    end
+    if maxP <= minP then
+        local pad = math.max(10, math.floor(maxP * 0.12))
+        minP = math.max(0, minP - pad)
+        maxP = maxP + pad
+    else
+        local pad = math.max(5, math.floor((maxP - minP) * 0.10))
+        minP = math.max(0, minP - pad)
+        maxP = maxP + pad
+    end
+    local spanP = math.max(1, maxP - minP)
+
+    local plotX = 10
+    local plotW = 452
+    local plotBaseY = 22
+    local plotH = 158
+
+    local function PriceToY(price)
+        local norm = math.max(0, math.min(1, (price - minP) / spanP))
+        return plotBaseY + math.floor(norm * plotH + 0.5)
+    end
+
+    for i = 1, 4 do
+        local frac = (i - 1) / 3
+        p.yLabels[i]:SetText(U.FormatMoneyShort(minP + spanP * frac))
+    end
+
+    -- Buy Zone shading below Max line
+    if maxPrice > 0 then
+        local maxY = PriceToY(maxPrice)
+        if maxY > plotBaseY then
+            p.buyZone:ClearAllPoints()
+            p.buyZone:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, plotBaseY)
+            p.buyZone:SetSize(plotW, maxY - plotBaseY)
+            p.buyZone:Show()
+        end
+        p.maxLine:ClearAllPoints()
+        p.maxLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, maxY)
+        p.maxLine:SetWidth(plotW)
+        p.maxLine:Show()
+
+        p.maxTag:ClearAllPoints()
+        p.maxTag:SetPoint("LEFT", p.canvas, "BOTTOMLEFT", plotX + plotW + 3, maxY)
+        p.maxTag.txt:SetText("M " .. U.FormatMoneyShort(maxPrice))
+        p.maxTag:Show()
+    end
+
+    -- Floor reference line & pill tag (avoid tag overlap if very close to Max tag)
+    if floor > 0 then
+        local floorY = PriceToY(floor)
+        p.floorLine:ClearAllPoints()
+        p.floorLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, floorY)
+        p.floorLine:SetWidth(plotW)
+        p.floorLine:Show()
+
+        local tagY = floorY
+        if maxPrice > 0 then
+            local maxY = PriceToY(maxPrice)
+            if math.abs(floorY - maxY) < 15 then
+                tagY = (floorY >= maxY) and math.min(plotBaseY + plotH, maxY + 15) or math.max(plotBaseY, maxY - 15)
+            end
+        end
+        p.floorTag:ClearAllPoints()
+        p.floorTag:SetPoint("LEFT", p.canvas, "BOTTOMLEFT", plotX + plotW + 3, tagY)
+        p.floorTag.txt:SetText("F " .. U.FormatMoneyShort(floor))
+        p.floorTag:Show()
+    end
+
+    -- Draw candlesticks & aligned volume bars
+    local maxVol = 1
+    for _, c in ipairs(candles) do
+        if (c.v or 0) > maxVol then maxVol = c.v end
+    end
+
+    local gap = n > 20 and 2 or 4
+    local slotW = math.max(5, math.floor((plotW - gap * (n - 1)) / n))
+    local bodyW = math.max(4, math.min(18, slotW))
+    local usedW = slotW * n + gap * (n - 1)
+    local startX = plotX + math.floor((plotW - usedW) / 2)
+
+    for i = 1, n do
+        local c = candles[i]
+        local x = startX + (i - 1) * (slotW + gap)
+        local isBull = (c.c >= c.o)
+        local col = isBull and U.RGB.hit or U.RGB.lost
+
+        local yHigh = PriceToY(c.h)
+        local yLow = PriceToY(c.l)
+        local yOpen = PriceToY(c.o)
+        local yClose = PriceToY(c.c)
+        local bodyTop = math.max(yOpen, yClose)
+        local bodyBot = math.min(yOpen, yClose)
+        local bodyH = math.max(2, bodyTop - bodyBot)
+        local wickH = math.max(2, yHigh - yLow)
+        local centerX = x + math.floor(slotW * 0.5)
+
+        local cf = p.candles[i]
+        cf._data = { candle = c, tf = f.chartTF, floor = floor, maxPrice = maxPrice }
+        cf:ClearAllPoints()
+        cf:SetPoint("BOTTOMLEFT", x, plotBaseY)
+        cf:SetSize(slotW, plotH)
+
+        cf.wick:ClearAllPoints()
+        cf.wick:SetPoint("BOTTOM", p.canvas, "BOTTOMLEFT", centerX, yLow)
+        cf.wick:SetSize(bodyW >= 10 and 2 or 1, wickH)
+        cf.wick:SetVertexColor(col[1], col[2], col[3], 0.90)
+
+        cf.body:ClearAllPoints()
+        cf.body:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", centerX - math.floor(bodyW * 0.5), bodyBot)
+        cf.body:SetSize(bodyW, bodyH)
+        cf.body:SetVertexColor(col[1], col[2], col[3], isBull and 0.95 or 0.92)
+
+        if (c.u or 0) > 0 then
+            cf.dipDot:ClearAllPoints()
+            cf.dipDot:SetPoint("TOP", p.canvas, "BOTTOMLEFT", centerX, math.max(plotBaseY + 2, yLow - 1))
+            cf.dipDot:SetSize(math.min(bodyW, 6), 2)
+            cf.dipDot:Show()
+        else
+            cf.dipDot:Hide()
+        end
+        cf:Show()
+
+        -- Aligned scan-activity volume bar
+        local vh = math.max(2, math.floor(((c.v or 0) / maxVol) * 34))
+        local vb = p.volBars[i]
+        vb:ClearAllPoints()
+        vb:SetPoint("BOTTOMLEFT", p.volCard, "BOTTOMLEFT", centerX - math.floor(bodyW * 0.5), 6)
+        vb:SetSize(bodyW, vh)
+        vb:SetVertexColor(col[1], col[2], col[3], 0.58)
+        vb:Show()
+
+        if (c.u or 0) > 0 then
+            local vc = p.volBars[i .. "_cap"]
+            vc:ClearAllPoints()
+            vc:SetPoint("BOTTOMLEFT", vb, "TOPLEFT", 0, 0)
+            vc:SetSize(bodyW, 2)
+            vc:Show()
+        end
+    end
+
+    p.xStartLbl:SetText(U.FormatCandleTime(candles[1].t, f.chartTF))
+    p.xMidLbl:SetText(n >= 3 and U.FormatCandleTime(candles[math.ceil(n / 2)].t, f.chartTF) or "")
+    p.xEndLbl:SetText(U.FormatCandleTime(candles[n].t, f.chartTF))
+
+    p.footStats:SetText(string.format(
+        "%sHigh:%s %s   %sLow:%s %s   %sAvg:%s %s   %sFloor:%s %s (%s)   %sBuy-zone:%s %d/%d",
+        U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.maxH),
+        U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.minL),
+        U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.avgClose),
+        U.Colors.gold, U.Colors.endc, floor > 0 and U.FormatMoneyShort(floor) or "unset", floorSrc,
+        U.Colors.buy, U.Colors.endc, series.buyZoneCount, n))
+end
+
 function P.RefreshLedger()
     if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
     local f = ledgerFrame
@@ -1577,6 +2124,8 @@ function P.RefreshLedger()
         RefreshBestTimesTab(f)
     elseif f.activeTab == "gold" then
         RefreshGoldTab(f)
+    elseif f.activeTab == "chart" then
+        RefreshChartTab(f)
     else
         RefreshHistoryTab(f)
     end

@@ -188,6 +188,34 @@ function U.FormatDateShort(dateKey)
     return tostring(dateKey or "")
 end
 
+function U.FormatCandleTime(ts, tf)
+    ts = math.floor(tonumber(ts) or U.Epoch())
+    if date then
+        local fmt = (tf == "1D") and "%m/%d" or "%H:%M"
+        local ok, s = pcall(date, fmt, ts)
+        if ok and type(s) == "string" and s ~= "" then
+            return s
+        end
+    end
+    if tf == "1D" then
+        return U.FormatDateShort(U.DateKey(ts))
+    end
+    local sec = ts % 86400
+    return string.format("%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60))
+end
+
+function U.FormatCandleTimestamp(ts, tf)
+    ts = math.floor(tonumber(ts) or U.Epoch())
+    if date then
+        local fmt = (tf == "1D") and "%Y-%m-%d" or "%m/%d %H:%M"
+        local ok, s = pcall(date, fmt, ts)
+        if ok and type(s) == "string" and s ~= "" then
+            return s
+        end
+    end
+    return U.DateKey(ts) .. ((tf == "1D") and "" or (" " .. U.FormatCandleTime(ts, tf)))
+end
+
 function U.FormatGoldAxis(copper)
     copper = math.floor((tonumber(copper) or 0) + 0.5)
     local neg = copper < 0

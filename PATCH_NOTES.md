@@ -4,6 +4,24 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Candlestick Chart Tab & Posting Fixes
+
+### New Features
+- **`CHART` tab in Ledger (`UI/Popups.lua`):** Expanded `SWEEP LEDGER` to 5 tabs (`HISTORY`, `PROGRESS`, `BEST TIMES`, `GOLD`, `CHART`), also accessible via `/sweep chart`.
+- **Day-trader candlestick graph:**
+  - Persistent OHLC candlesticks (`SweepDB.priceCandles`) recorded on every AH scan, with **`15M`**, **`1H`**, **`4H`**, and **`1D`** timeframes (rolled up from 15-minute base buckets + 90-day daily ring).
+  - Horizontal **Floor** line (gold, with right-axis pill tag `F <price>`) and **Max Buy** line (teal, with `M <price>` tag) plus a translucent green **buy zone** band underneath `Max`.
+  - Bullish (emerald) / bearish (crimson) candle bodies & wicks, yellow under-max dip markers, live **OHLC** readout header, right-side price grid, and hover tooltips (Open/High/Low/Close, `%` vs Floor, Low `%` vs Max, scan volume, supply depth, buy-zone peak).
+  - Aligned **Scan Activity & Buy-Zone Dips** volume bar sub-chart underneath.
+  - `<` / `>` item switcher (right-click item pill for settings), per-item **`Scan`** button, and **Clear Chart** button.
+
+### Posting Fixes
+- **Surfaced `UI_ERROR_MESSAGE` errors (`Main.lua`, `Core/Engine.lua`):** Blizzard reports `PostCommodity` rejections via `UI_ERROR_MESSAGE`; Sweep now clears `pendingPost` and prints the exact rejection reason instead of timing out silently after 8s.
+- **Confirmation dialog support:** Calls `AuctionHouseFrame.CommoditiesSellFrame:CachePendingPost(...)` when `PostCommodity` returns `needsConfirmation = true`.
+- **Commodity detection & safety:** `GetBagPostCandidates()` now checks `C_AuctionHouse.GetItemCommodityStatus(loc)` (falling back to `stackCount > 1`) and wraps `C_Item.IsBound(loc)` in `pcall`.
+
+---
+
 ## 2026-12-27 — Ledger Gold Earned Tab & Graph
 
 ### New Features

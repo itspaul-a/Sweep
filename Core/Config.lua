@@ -43,8 +43,11 @@ local DEFAULT_DB = {
     goldChars = {},     -- ["Realm-Name"] = last known copper
     dailyGold = {},     -- ["YYYY-MM-DD"] = { open, close, high, low, earned, spent }
     goldBaseline = nil, -- initial tracked account copper total
+    priceCandles = {},  -- [itemID] = { m15 = {...}, d1 = {...} }
     maxLedger = 500,
     maxDailyDays = 365,
+    maxCandles15m = 192, -- ~48h of 15-minute candles per watched item
+    maxCandles1d = 90,   -- ~90 days of daily candles per watched item
     selectedItemID = nil,
 }
 
@@ -124,6 +127,9 @@ function C.Init()
     end
     if type(C.db.dailyGold) ~= "table" then
         C.db.dailyGold = {}
+    end
+    if type(C.db.priceCandles) ~= "table" then
+        C.db.priceCandles = {}
     end
 
     -- One-time backfill from existing ledger entries so progress & best-time views aren't empty
@@ -306,6 +312,9 @@ function C.EnsureDayBucket(dateKey)
     if type(C.db.dailyGold) ~= "table" then
         C.db.dailyGold = {}
     end
+    if type(C.db.priceCandles) ~= "table" then
+        C.db.priceCandles = {}
+    end
     local dk = dateKey or U.DateKey()
     local b = C.db.dailyStats[dk]
     if type(b) ~= "table" then
@@ -465,6 +474,164 @@ function C.ClearGoldHistory()
     if GetMoney then
         C.RecordGoldSample(GetMoney())
     end
+end
+
+local function UpdateCandleRing(ring, bucketEpoch, price, totalQty, underMaxQty, cap)
+    local last = ring[#ring]
+    if last and last.t == bucketEpoch then
+        if price > (last.h or price) then last.h = price end
+        if price < (last.l or price) then last.l = price end
+        last.c = price
+        last.v = (last.v or 0) + 1
+        last.q = totalQty or last.q or 0
+        if (underMaxQty or 0) > (last.u or 0) then
+            last.u = underMaxQty
+        end
+    elseif last and bucketEpoch < last.t then
+        -- Out-of-order sample: ignore to keep series monotonic
+        return
+    else
+        ring[#ring + 1] = {
+            t = bucketEpoch,
+            o = price,
+            h = price,
+            l = price,
+            c = price,
+            v = 1,
+            q = totalQty or 0,
+            u = underMaxQty or 0,
+        }
+        while #ring > cap do
+            table.remove(ring, 1)
+        end
+    end
+end
+
+function C.RecordPriceSample(itemID, price, totalQty, underMaxQty, ts)
+    if not C.db or not itemID then return end
+    price = math.floor((tonumber(price) or 0) + 0.5)
+    if price <= 0 then return end
+    ts = math.floor(tonumber(ts) or U.Epoch())
+
+    if type(C.db.priceCandles) ~= "table" then
+        C.db.priceCandles = {}
+    end
+    local store = C.db.priceCandles[itemID]
+    if type(store) ~= "table" then
+        store = { m15 = {}, d1 = {} }
+        C.db.priceCandles[itemID] = store
+    end
+    if type(store.m15) ~= "table" then store.m15 = {} end
+    if type(store.d1) ~= "table" then store.d1 = {} end
+
+    -- 15-minute base bucket (rolls up into 15M / 1H / 4H)
+    local b15 = math.floor(ts / 900) * 900
+    UpdateCandleRing(store.m15, b15, price, tonumber(totalQty) or 0, tonumber(underMaxQty) or 0, C.db.maxCandles15m or 192)
+
+    -- Daily bucket (for 1D view spanning up to 90 days)
+    local bd1 = math.floor(ts / 86400) * 86400
+    UpdateCandleRing(store.d1, bd1, price, tonumber(totalQty) or 0, tonumber(underMaxQty) or 0, C.db.maxCandles1d or 90)
+end
+
+function C.ClearPriceCandles(itemID)
+    if not C.db or type(C.db.priceCandles) ~= "table" then return end
+    if itemID then
+        C.db.priceCandles[itemID] = { m15 = {}, d1 = {} }
+    else
+        C.db.priceCandles = {}
+    end
+end
+
+function C.GetPriceCandles(itemID, tf, maxCount)
+    tf = tf or "15M"
+    maxCount = maxCount or 32
+    local store = (C.db and C.db.priceCandles and itemID and C.db.priceCandles[itemID]) or nil
+    if not store then
+        return { candles = {}, minL = 0, maxH = 0, changeAbs = 0, changePct = 0, avgClose = 0, buyZoneCount = 0, last = nil, tf = tf }
+    end
+
+    local source
+    local bucketSize = 900
+    if tf == "1D" then
+        source = store.d1 or {}
+        bucketSize = 86400
+    elseif tf == "4H" then
+        source = store.m15 or {}
+        bucketSize = 14400
+    elseif tf == "1H" then
+        source = store.m15 or {}
+        bucketSize = 3600
+    else
+        source = store.m15 or {}
+        bucketSize = 900
+    end
+
+    local candles = {}
+    if tf == "15M" or tf == "1D" then
+        for _, c in ipairs(source) do
+            candles[#candles + 1] = {
+                t = c.t, o = c.o, h = c.h, l = c.l, c = c.c,
+                v = c.v or 0, q = c.q or 0, u = c.u or 0,
+            }
+        end
+    else
+        -- Roll up 15m base candles into 1H or 4H OHLC bars
+        local cur = nil
+        for _, c in ipairs(source) do
+            local key = math.floor(c.t / bucketSize) * bucketSize
+            if not cur or cur.t ~= key then
+                cur = {
+                    t = key, o = c.o, h = c.h, l = c.l, c = c.c,
+                    v = c.v or 0, q = c.q or 0, u = c.u or 0,
+                }
+                candles[#candles + 1] = cur
+            else
+                if c.h > cur.h then cur.h = c.h end
+                if c.l < cur.l then cur.l = c.l end
+                cur.c = c.c
+                cur.v = cur.v + (c.v or 0)
+                cur.q = c.q or cur.q
+                if (c.u or 0) > cur.u then cur.u = c.u end
+            end
+        end
+    end
+
+    -- Slice to the most recent maxCount candles
+    if #candles > maxCount then
+        local trimmed = {}
+        local startIdx = #candles - maxCount + 1
+        for i = startIdx, #candles do
+            trimmed[#trimmed + 1] = candles[i]
+        end
+        candles = trimmed
+    end
+
+    local minL, maxH, sumClose, buyZoneCount = nil, nil, 0, 0
+    for _, c in ipairs(candles) do
+        if minL == nil or c.l < minL then minL = c.l end
+        if maxH == nil or c.h > maxH then maxH = c.h end
+        sumClose = sumClose + c.c
+        if (c.u or 0) > 0 then buyZoneCount = buyZoneCount + 1 end
+    end
+
+    local first = candles[1]
+    local last = candles[#candles]
+    local changeAbs = (first and last) and (last.c - first.o) or 0
+    local changePct = (first and first.o and first.o > 0 and last) and ((last.c - first.o) / first.o) or 0
+    local avgClose = (#candles > 0) and math.floor(sumClose / #candles + 0.5) or 0
+
+    return {
+        candles = candles,
+        minL = minL or 0,
+        maxH = maxH or 0,
+        changeAbs = changeAbs,
+        changePct = changePct,
+        avgClose = avgClose,
+        buyZoneCount = buyZoneCount,
+        first = first,
+        last = last,
+        tf = tf,
+    }
 end
 
 function C.GetGoldProgress(maxDays)

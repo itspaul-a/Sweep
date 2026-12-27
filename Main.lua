@@ -56,6 +56,7 @@ local EVENTS = {
     "COMMODITY_PURCHASE_FAILED",
     "AUCTION_HOUSE_AUCTION_CREATED",
     "AUCTION_HOUSE_SHOW_ERROR",
+    "UI_ERROR_MESSAGE",
     "BAG_UPDATE_DELAYED",
     "PLAYER_SOFT_INTERACT_CHANGED",
     "PLAYER_ENTERING_WORLD",
@@ -115,6 +116,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
     elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
         E.OnAuctionHouseError()
 
+    elseif event == "UI_ERROR_MESSAGE" then
+        E.OnUIErrorMessage(arg1, arg2)
+
     elseif event == "BAG_UPDATE_DELAYED" then
         E.MarkBagsDirty()
 
@@ -168,6 +172,9 @@ SlashCmdList["SWEEP"] = function(msg)
     elseif cmd == "ledger" then
         Con.Show()
         ns.Popups.ToggleLedger(SweepConsoleFrame)
+    elseif cmd == "chart" then
+        Con.Show()
+        ns.Popups.ShowLedgerTab(SweepConsoleFrame, "chart")
     elseif cmd == "reset" then
         E.ResetSession()
         U.Print("Session stats reset.")
@@ -175,6 +182,6 @@ SlashCmdList["SWEEP"] = function(msg)
         C.db.ui.autoShowWithAH = not C.db.ui.autoShowWithAH
         U.Print("Auto-show with AH: " .. (C.db.ui.autoShowWithAH and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
     else
-        U.Print("Commands: /sweep [show|hide|add <item>|ledger|release|reset|autoshow]")
+        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|release|reset|autoshow]")
     end
 end
