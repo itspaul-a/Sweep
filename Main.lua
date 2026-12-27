@@ -58,6 +58,8 @@ local EVENTS = {
     "AUCTION_HOUSE_SHOW_ERROR",
     "BAG_UPDATE_DELAYED",
     "PLAYER_SOFT_INTERACT_CHANGED",
+    "PLAYER_ENTERING_WORLD",
+    "PLAYER_MONEY",
     "GET_ITEM_INFO_RECEIVED",
 }
 
@@ -118,6 +120,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
 
     elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
         E.OnSoftInteractChanged(arg1, arg2)
+
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_MONEY" then
+        if C.db and C.RecordGoldSample() then
+            E.Notify()
+        end
 
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if arg1 and arg2 and C.db then

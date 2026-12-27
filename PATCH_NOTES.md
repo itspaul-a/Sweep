@@ -4,6 +4,17 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Ledger Gold Earned Tab & Graph
+
+### New Features
+- **`GOLD` tab in Ledger (`UI/Popups.lua`):** Expanded `SWEEP LEDGER` to 4 tabs (`HISTORY`, `PROGRESS`, `BEST TIMES`, `GOLD`), sharing the `7D` / `14D` / `30D` / `ALL` timeframe selector.
+- **KPI cards:** Displays **Total Gold** (account-wide with current char/alt count or all-time net), **Gold Earned** (total positive gold deltas with net & spent), and **Avg Earned / Day** (with best day highlight).
+- **Total Gold Over Time graph:** Smooth shaded area + connected golden trend line (`CreateLine()`) with auto-scaled Y-axis gold labels, gridlines, highlighted data dots, and per-day hover tooltips (balance, earned, spent, net, high/low).
+- **Daily Gold Earned bar chart:** Emerald bars with gold caps and peak label showing daily gross gold gains and hover tooltips.
+- **Account-safe tracking (`Core/Config.lua`, `Main.lua`):** Records gold on `PLAYER_ENTERING_WORLD` and `PLAYER_MONEY` into `SweepDB.goldChars` and `SweepDB.dailyGold` (365-day cap). First-time alt logins adjust the baseline without counting as fake earned gold. Includes a **Reset Gold** button.
+
+---
+
 ## 2026-12-27 — Mailbox Helper Button & Keybind
 
 ### New Features

@@ -188,6 +188,32 @@ function U.FormatDateShort(dateKey)
     return tostring(dateKey or "")
 end
 
+function U.FormatGoldAxis(copper)
+    copper = math.floor((tonumber(copper) or 0) + 0.5)
+    local neg = copper < 0
+    if neg then copper = -copper end
+    local g = copper / 10000
+    local out
+    if g >= 1000 then
+        out = string.format("%.1fkg", g / 1000)
+    elseif g >= 10 then
+        out = string.format("%dg", math.floor(g + 0.5))
+    elseif g >= 1 then
+        out = string.format("%.1fg", g)
+    elseif copper >= 100 then
+        out = string.format("%ds", math.floor(copper / 100 + 0.5))
+    else
+        out = copper .. "c"
+    end
+    return neg and ("-" .. out) or out
+end
+
+function U.GetCharacterKey()
+    local name = (UnitName and UnitName("player")) or "Unknown"
+    local realm = (GetRealmName and GetRealmName()) or "Realm"
+    return tostring(realm) .. "-" .. tostring(name)
+end
+
 function U.Trim(s)
     if type(s) ~= "string" then return "" end
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))

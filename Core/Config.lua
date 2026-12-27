@@ -40,6 +40,9 @@ local DEFAULT_DB = {
     ledger = {},
     hourlyStats = {},   -- [0..23] = { checks, hits, nears, buys, boughtQty, spent, estProfit }
     dailyStats = {},    -- ["YYYY-MM-DD"] = { checks, hits, buys, boughtQty, spent, estProfit, posts }
+    goldChars = {},     -- ["Realm-Name"] = last known copper
+    dailyGold = {},     -- ["YYYY-MM-DD"] = { open, close, high, low, earned, spent }
+    goldBaseline = nil, -- initial tracked account copper total
     maxLedger = 500,
     maxDailyDays = 365,
     selectedItemID = nil,
@@ -115,6 +118,12 @@ function C.Init()
 
     if type(C.db.dailyStats) ~= "table" then
         C.db.dailyStats = {}
+    end
+    if type(C.db.goldChars) ~= "table" then
+        C.db.goldChars = {}
+    end
+    if type(C.db.dailyGold) ~= "table" then
+        C.db.dailyGold = {}
     end
 
     -- One-time backfill from existing ledger entries so progress & best-time views aren't empty
@@ -291,6 +300,12 @@ function C.EnsureDayBucket(dateKey)
     if type(C.db.dailyStats) ~= "table" then
         C.db.dailyStats = {}
     end
+    if type(C.db.goldChars) ~= "table" then
+        C.db.goldChars = {}
+    end
+    if type(C.db.dailyGold) ~= "table" then
+        C.db.dailyGold = {}
+    end
     local dk = dateKey or U.DateKey()
     local b = C.db.dailyStats[dk]
     if type(b) ~= "table" then
@@ -357,6 +372,209 @@ function C.ClearTimeStats()
         C.db.hourlyStats[h] = { checks = 0, hits = 0, nears = 0, buys = 0, boughtQty = 0, spent = 0, estProfit = 0 }
     end
     C.db.dailyStats = {}
+end
+
+local function SumGoldChars()
+    local total, count = 0, 0
+    if not C.db or type(C.db.goldChars) ~= "table" then return 0, 0 end
+    for _, copper in pairs(C.db.goldChars) do
+        if type(copper) == "number" then
+            total = total + copper
+            count = count + 1
+        end
+    end
+    return total, count
+end
+
+function C.RecordGoldSample(copper, charKey, dateKey)
+    if not C.db then return false end
+    local money = copper
+    if money == nil then
+        if not GetMoney then return false end
+        money = GetMoney()
+    end
+    money = math.max(0, math.floor((tonumber(money) or 0) + 0.5))
+
+    if type(C.db.goldChars) ~= "table" then C.db.goldChars = {} end
+    if type(C.db.dailyGold) ~= "table" then C.db.dailyGold = {} end
+
+    charKey = charKey or U.GetCharacterKey()
+    dateKey = dateKey or U.DateKey()
+
+    local prevChar = C.db.goldChars[charKey]
+    local isNewChar = (prevChar == nil)
+    local delta = isNewChar and 0 or (money - prevChar)
+    C.db.goldChars[charKey] = money
+
+    local total = SumGoldChars()
+    if C.db.goldBaseline == nil then
+        C.db.goldBaseline = total
+    elseif isNewChar then
+        -- Adding an alt for the first time shouldn't look like newly earned gold
+        C.db.goldBaseline = C.db.goldBaseline + money
+    end
+
+    local b = C.db.dailyGold[dateKey]
+    if type(b) ~= "table" then
+        local openBal = isNewChar and total or (total - delta)
+        b = {
+            open = openBal,
+            close = total,
+            high = math.max(openBal, total),
+            low = math.min(openBal, total),
+            earned = 0,
+            spent = 0,
+        }
+        C.db.dailyGold[dateKey] = b
+        -- Trim oldest day keys if exceeding cap
+        local keys = {}
+        for k in pairs(C.db.dailyGold) do keys[#keys + 1] = k end
+        local cap = C.db.maxDailyDays or 365
+        if #keys > cap then
+            table.sort(keys)
+            for i = 1, (#keys - cap) do
+                C.db.dailyGold[keys[i]] = nil
+            end
+        end
+    else
+        if isNewChar then
+            -- Adjust day baseline/extrema for newly discovered alt balance
+            b.open = (b.open or 0) + money
+            b.high = math.max((b.high or 0) + money, total)
+            b.low = math.min((b.low or 0) + money, total)
+        end
+        b.close = total
+        if total > (b.high or total) then b.high = total end
+        if total < (b.low or total) then b.low = total end
+    end
+
+    if delta > 0 then
+        b.earned = (b.earned or 0) + delta
+    elseif delta < 0 then
+        b.spent = (b.spent or 0) + (-delta)
+    end
+
+    return delta ~= 0 or isNewChar
+end
+
+function C.ClearGoldHistory()
+    if not C.db then return end
+    C.db.dailyGold = {}
+    C.db.goldChars = {}
+    C.db.goldBaseline = nil
+    if GetMoney then
+        C.RecordGoldSample(GetMoney())
+    end
+end
+
+function C.GetGoldProgress(maxDays)
+    local daily = (C.db and C.db.dailyGold) or {}
+    local allKeys = {}
+    for k in pairs(daily) do
+        allKeys[#allKeys + 1] = k
+    end
+    table.sort(allKeys)
+
+    local currentTotal, charCount = SumGoldChars()
+    local charKey = U.GetCharacterKey()
+    local currentChar = (C.db and C.db.goldChars and C.db.goldChars[charKey]) or (GetMoney and GetMoney() or 0)
+    local allTimeEarned = 0
+    for _, k in ipairs(allKeys) do
+        local b = daily[k]
+        allTimeEarned = allTimeEarned + (b and (b.earned or 0) or 0)
+    end
+    local allTimeNet = currentTotal - (C.db and C.db.goldBaseline or currentTotal)
+
+    local days = {}
+    local periodEarned, periodSpent, activeDays = 0, 0, 0
+    local bestDay = nil
+    local minBal, maxBal = nil, nil
+
+    local function PushDay(dk, b, carryBal)
+        local closeBal = b and (b.close or carryBal) or carryBal
+        local openBal = b and (b.open or closeBal) or closeBal
+        local highBal = b and (b.high or math.max(openBal, closeBal)) or closeBal
+        local lowBal = b and (b.low or math.min(openBal, closeBal)) or closeBal
+        local earned = b and (b.earned or 0) or 0
+        local spent = b and (b.spent or 0) or 0
+        local net = closeBal - openBal
+        periodEarned = periodEarned + earned
+        periodSpent = periodSpent + spent
+        if earned > 0 or spent > 0 then
+            activeDays = activeDays + 1
+        end
+        if minBal == nil or closeBal < minBal then minBal = closeBal end
+        if maxBal == nil or closeBal > maxBal then maxBal = closeBal end
+        local rec = {
+            dateKey = dk,
+            label = U.FormatDateShort(dk),
+            open = openBal,
+            close = closeBal,
+            high = highBal,
+            low = lowBal,
+            earned = earned,
+            spent = spent,
+            net = net,
+            hasData = b ~= nil,
+        }
+        days[#days + 1] = rec
+        if earned > 0 and (not bestDay or earned > bestDay.earned) then
+            bestDay = rec
+        end
+        return closeBal
+    end
+
+    if maxDays and maxDays > 0 then
+        local nowEpoch = U.Epoch()
+        local startKey = U.DateKey(nowEpoch - (maxDays - 1) * 86400)
+        -- Find last known closing balance before startKey so quiet days carry flat
+        local carry = nil
+        for _, k in ipairs(allKeys) do
+            if k < startKey then
+                carry = daily[k] and daily[k].close or carry
+            else
+                break
+            end
+        end
+        if carry == nil then
+            -- Fall back to earliest available opening balance in range, or currentTotal
+            for _, k in ipairs(allKeys) do
+                if k >= startKey then
+                    carry = daily[k] and (daily[k].open or daily[k].close) or currentTotal
+                    break
+                end
+            end
+            if carry == nil then carry = currentTotal end
+        end
+        for i = maxDays - 1, 0, -1 do
+            local dk = U.DateKey(nowEpoch - i * 86400)
+            carry = PushDay(dk, daily[dk], carry)
+        end
+    else
+        local carry = (allKeys[1] and daily[allKeys[1]] and daily[allKeys[1]].open) or currentTotal
+        for _, dk in ipairs(allKeys) do
+            carry = PushDay(dk, daily[dk], carry)
+        end
+    end
+
+    local periodNet = (#days > 0) and (days[#days].close - days[1].open) or 0
+    local avgEarnedPerDay = activeDays > 0 and math.floor(periodEarned / activeDays + 0.5) or 0
+    return {
+        days = days,
+        currentTotal = currentTotal,
+        currentChar = currentChar,
+        charCount = charCount,
+        periodEarned = periodEarned,
+        periodSpent = periodSpent,
+        periodNet = periodNet,
+        allTimeEarned = allTimeEarned,
+        allTimeNet = allTimeNet,
+        activeDays = activeDays,
+        avgEarnedPerDay = avgEarnedPerDay,
+        bestDay = bestDay,
+        minBal = minBal or currentTotal,
+        maxBal = maxBal or currentTotal,
+    }
 end
 
 function C.GetDailyProgress(maxDays)

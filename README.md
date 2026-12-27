@@ -47,10 +47,11 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
 - **SKIP SCAN:** While idle, pressing Action jumps straight to a `StartCommoditiesPurchase` quote on the selected item without waiting for a browse scan.
 - **LOCK ON:** Keeps re-scanning the item you just hit (up to `LOCKED x/8`) so you can catch follow-up cheap listings before rotating away.
 - **POST:** Switches the console to scan your bags for unlocked, non-bound watched commodities and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus **Cut**, clamped to your **Post floor %**, or Floor). Includes a **Cut** (undercut) input, **12h/24h/48h** duration toggle, and per-item **Scan** button. Posts are logged to the Feed/Ledger once `AUCTION_HOUSE_AUCTION_CREATED` confirms them.
-- **LEDGER:** Opens the 3-tab analytics window saved in `SweepDB`:
+- **LEDGER:** Opens the 4-tab analytics window saved in `SweepDB`:
   - **HISTORY:** Scrollable buy/post transaction log with net estimated profit (after the 5% AH cut) and ROI.
   - **PROGRESS:** `7D` / `14D` / `30D` / `ALL` daily and cumulative net profit charts with hover tooltips and a recent-days breakdown.
   - **BEST TIMES:** Automatically tracks scans, hits, buys, and profit by local hour (`0–23`), highlighting your best hour, best 2-hour window, and a 24-hour Hit Rate / Profit chart with confidence indicators.
+  - **GOLD:** Tracks total account gold and actual gold earned over time (`PLAYER_MONEY`), with a balance area/line graph, daily gold earned bars, and `7D` / `14D` / `30D` / `ALL` views.
 
 ## Reading the Console
 

@@ -175,13 +175,16 @@ local function SetActiveTab(f, tabKey)
     f.tabHistory:SetActive(tabKey == "history")
     f.tabProgress:SetActive(tabKey == "progress")
     f.tabBest:SetActive(tabKey == "best")
+    f.tabGold:SetActive(tabKey == "gold")
 
     f.historyPanel:SetShown(tabKey == "history")
     f.progressPanel:SetShown(tabKey == "progress")
     f.bestPanel:SetShown(tabKey == "best")
+    f.goldPanel:SetShown(tabKey == "gold")
 
+    local showRange = (tabKey == "progress" or tabKey == "gold")
     for _, btn in pairs(f.rangeBtns) do
-        btn:SetShown(tabKey == "progress")
+        btn:SetShown(showRange)
     end
     for _, btn in pairs(f.metricBtns) do
         btn:SetShown(tabKey == "best")
@@ -192,6 +195,9 @@ local function SetActiveTab(f, tabKey)
         f.clearBtn:Show()
     elseif tabKey == "best" then
         f.clearBtn.label:SetText("Reset Stats")
+        f.clearBtn:Show()
+    elseif tabKey == "gold" then
+        f.clearBtn.label:SetText("Reset Gold")
         f.clearBtn:Show()
     else
         f.clearBtn:Hide()
@@ -603,6 +609,207 @@ local function BuildBestTimesPanel(parent)
     return p
 end
 
+local function BuildGoldPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+    p:Hide()
+
+    -- Top 3 KPI cards
+    local cards = {
+        { x = 0,   w = 172, key = "totalCard",  title = "TOTAL GOLD" },
+        { x = 180, w = 172, key = "earnedCard", title = "GOLD EARNED" },
+        { x = 360, w = 172, key = "avgCard",    title = "AVG EARNED / DAY" },
+    }
+    for _, def in ipairs(cards) do
+        local c = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        c:SetPoint("TOPLEFT", def.x, 0)
+        c:SetSize(def.w, 50)
+        T.ApplyBox(c, U.Colors.panelAlt, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+        local t = T.CreateText(c, 8, { 0.88, 0.74, 0.42, 1 }, "LEFT", "MIDDLE")
+        t:SetPoint("TOPLEFT", 10, -7)
+        t:SetText(def.title)
+        c.title = t
+
+        local val = T.CreateText(c, 13, { 1.00, 0.88, 0.42, 1 }, "LEFT", "MIDDLE")
+        val:SetPoint("TOPLEFT", 10, -18)
+        val:SetWidth(def.w - 20)
+        c.val = val
+
+        local sub = T.CreateText(c, 8, { 0.78, 0.72, 0.60, 1 }, "LEFT", "MIDDLE")
+        sub:SetPoint("TOPLEFT", 10, -35)
+        sub:SetWidth(def.w - 20)
+        c.sub = sub
+
+        p[def.key] = c
+    end
+
+    -- Main Gold Balance Area + Line Graph
+    local balCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    balCard:SetPoint("TOPLEFT", 0, -58)
+    balCard:SetSize(532, 154)
+    T.ApplyBox(balCard, { 0.055, 0.042, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+    p.balCard = balCard
+
+    local balTitle = T.CreateText(balCard, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+    balTitle:SetPoint("TOPLEFT", 10, -7)
+    balTitle:SetText("TOTAL GOLD OVER TIME")
+
+    p.balRightLbl = T.CreateText(balCard, 8, { 0.76, 0.68, 0.54, 1 }, "RIGHT", "MIDDLE")
+    p.balRightLbl:SetPoint("TOPRIGHT", -10, -7)
+
+    -- Y-axis labels & horizontal gridlines (plot area: x=56..518, y=22..126, h=104)
+    p.balGrid = {}
+    p.balYLbl = {}
+    for i = 1, 3 do
+        local frac = (i - 1) * 0.5 -- 0, 0.5, 1.0
+        local gy = 22 + math.floor(frac * 104)
+        local line = balCard:CreateTexture(nil, "BACKGROUND")
+        line:SetTexture("Interface\\Buttons\\WHITE8X8")
+        line:SetVertexColor(0.62, 0.48, 0.24, i == 1 and 0.48 or 0.22)
+        line:SetPoint("BOTTOMLEFT", balCard, "BOTTOMLEFT", 56, gy)
+        line:SetSize(462, 1)
+        p.balGrid[i] = line
+
+        local lbl = T.CreateText(balCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+        lbl:SetPoint("RIGHT", line, "LEFT", -6, 0)
+        lbl:SetWidth(46)
+        p.balYLbl[i] = lbl
+    end
+
+    p.balCols = {}
+    p.balLines = {}
+    p.balDots = {}
+    for i = 1, MAX_DAILY_BARS do
+        local hit = CreateFrame("Frame", nil, balCard)
+        local area = hit:CreateTexture(nil, "ARTWORK")
+        area:SetTexture("Interface\\Buttons\\WHITE8X8")
+        if area.SetGradient then
+            area:SetGradient("VERTICAL", CreateColor(0.16, 0.36, 0.20, 0.08), CreateColor(0.88, 0.68, 0.24, 0.40))
+        else
+            area:SetVertexColor(0.72, 0.56, 0.22, 0.26)
+        end
+        hit.area = area
+
+        local hl = hit:CreateTexture(nil, "OVERLAY")
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.14)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        local dot = balCard:CreateTexture(nil, "OVERLAY", nil, 2)
+        dot:SetTexture("Interface\\Buttons\\WHITE8X8")
+        dot:SetSize(5, 5)
+        dot:SetVertexColor(1.00, 0.86, 0.36, 1.00)
+        dot:Hide()
+        p.balDots[i] = dot
+
+        if i < MAX_DAILY_BARS and balCard.CreateLine then
+            local ln = balCard:CreateLine(nil, "OVERLAY", nil, 1)
+            ln:SetThickness(2)
+            ln:SetColorTexture(1.00, 0.82, 0.30, 0.95)
+            ln:Hide()
+            p.balLines[i] = ln
+        end
+
+        AttachBarHover(hit, function(d)
+            GameTooltip:AddLine(d.dateKey, 1.00, 0.84, 0.36)
+            GameTooltip:AddLine("Balance: " .. U.FormatMoneyShort(d.close), 1.00, 0.90, 0.52)
+            if d.earned > 0 then
+                GameTooltip:AddLine("Earned: " .. U.Colors.hit .. "+" .. U.FormatMoneyShort(d.earned) .. U.Colors.endc)
+            end
+            if d.spent > 0 then
+                GameTooltip:AddLine("Spent: " .. U.Colors.lost .. "-" .. U.FormatMoneyShort(d.spent) .. U.Colors.endc)
+            end
+            local nc = d.net >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Day Net: %s%s%s%s", nc, d.net >= 0 and "+" or "", U.FormatMoneyShort(d.net), U.Colors.endc))
+            if d.high > d.low then
+                GameTooltip:AddLine(string.format("Range: %s - %s", U.FormatMoneyShort(d.low), U.FormatMoneyShort(d.high)), 0.76, 0.70, 0.58)
+            end
+        end)
+        hit:Hide()
+        p.balCols[i] = hit
+    end
+
+    p.balStartLbl = T.CreateText(balCard, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    p.balStartLbl:SetPoint("BOTTOMLEFT", 56, 5)
+    p.balMidLbl = T.CreateText(balCard, 8, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.balMidLbl:SetPoint("BOTTOM", balCard, "BOTTOMLEFT", 287, 5)
+    p.balEndLbl = T.CreateText(balCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.balEndLbl:SetPoint("BOTTOMRIGHT", -14, 5)
+
+    p.balEmpty = T.CreateText(balCard, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.balEmpty:SetPoint("CENTER", 20, -2)
+    p.balEmpty:SetText("Earn or spend gold to build your balance graph.")
+
+    -- Bottom chart: Daily Gold Earned bars
+    local earnCard = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    earnCard:SetPoint("TOPLEFT", 0, -220)
+    earnCard:SetSize(532, 106)
+    T.ApplyBox(earnCard, { 0.055, 0.042, 0.028, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+    p.earnCard = earnCard
+
+    local earnTitle = T.CreateText(earnCard, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+    earnTitle:SetPoint("TOPLEFT", 10, -7)
+    earnTitle:SetText("DAILY GOLD EARNED")
+
+    p.earnRightLbl = T.CreateText(earnCard, 8, { 0.76, 0.68, 0.54, 1 }, "RIGHT", "MIDDLE")
+    p.earnRightLbl:SetPoint("TOPRIGHT", -10, -7)
+
+    local earnBase = earnCard:CreateTexture(nil, "BACKGROUND")
+    earnBase:SetTexture("Interface\\Buttons\\WHITE8X8")
+    earnBase:SetVertexColor(0.62, 0.48, 0.24, 0.48)
+    earnBase:SetPoint("BOTTOMLEFT", earnCard, "BOTTOMLEFT", 56, 20)
+    earnBase:SetSize(462, 1)
+
+    p.earnMaxLbl = T.CreateText(earnCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.earnMaxLbl:SetPoint("TOPRIGHT", earnCard, "TOPLEFT", 50, -26)
+    p.earnMaxLbl:SetWidth(46)
+
+    p.earnBars = {}
+    for i = 1, MAX_DAILY_BARS do
+        local hit = CreateFrame("Frame", nil, earnCard)
+        local tex = hit:CreateTexture(nil, "ARTWORK")
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hit.tex = tex
+
+        local cap = hit:CreateTexture(nil, "OVERLAY")
+        cap:SetTexture("Interface\\Buttons\\WHITE8X8")
+        cap:SetHeight(2)
+        hit.cap = cap
+
+        local hl = hit:CreateTexture(nil, "OVERLAY")
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.92, 0.66, 0.14)
+        hl:SetAllPoints()
+        hl:Hide()
+        hit._hl = hl
+
+        AttachBarHover(hit, function(d)
+            GameTooltip:AddLine(d.dateKey, 1.00, 0.84, 0.36)
+            GameTooltip:AddLine("Earned: " .. U.Colors.hit .. "+" .. U.FormatMoneyShort(d.earned) .. U.Colors.endc)
+            GameTooltip:AddLine("Spent: " .. U.Colors.lost .. "-" .. U.FormatMoneyShort(d.spent) .. U.Colors.endc)
+            local nc = d.net >= 0 and U.Colors.hit or U.Colors.lost
+            GameTooltip:AddLine(string.format("Net: %s%s%s%s", nc, d.net >= 0 and "+" or "", U.FormatMoneyShort(d.net), U.Colors.endc))
+        end)
+        hit:Hide()
+        p.earnBars[i] = hit
+    end
+
+    p.earnStartLbl = T.CreateText(earnCard, 8, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+    p.earnStartLbl:SetPoint("BOTTOMLEFT", 56, 5)
+    p.earnEndLbl = T.CreateText(earnCard, 8, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
+    p.earnEndLbl:SetPoint("BOTTOMRIGHT", -14, 5)
+
+    p.earnEmpty = T.CreateText(earnCard, 9, { 0.68, 0.60, 0.48, 1 }, "CENTER", "MIDDLE")
+    p.earnEmpty:SetPoint("CENTER", 20, -4)
+    p.earnEmpty:SetText("No gold gains recorded yet in this range.")
+
+    return p
+end
+
 function P.ToggleLedger(anchor)
     if ledgerFrame and ledgerFrame:IsShown() then
         ledgerFrame:Hide()
@@ -639,6 +846,8 @@ function P.ToggleLedger(anchor)
         clearBtn:SetScript("OnClick", function()
             if f.activeTab == "best" then
                 C.ClearTimeStats()
+            elseif f.activeTab == "gold" then
+                C.ClearGoldHistory()
             else
                 C.ClearLedger()
             end
@@ -651,17 +860,21 @@ function P.ToggleLedger(anchor)
         div:SetPoint("TOPRIGHT", -14, -38)
 
         -- Tab buttons
-        f.tabHistory = T.CreateToggleButton(f, "HISTORY", 88, 22)
+        f.tabHistory = T.CreateToggleButton(f, "HISTORY", 76, 22)
         f.tabHistory:SetPoint("TOPLEFT", 14, -44)
         f.tabHistory:SetScript("OnClick", function() SetActiveTab(f, "history") end)
 
-        f.tabProgress = T.CreateToggleButton(f, "PROGRESS", 90, 22)
-        f.tabProgress:SetPoint("LEFT", f.tabHistory, "RIGHT", 6, 0)
+        f.tabProgress = T.CreateToggleButton(f, "PROGRESS", 80, 22)
+        f.tabProgress:SetPoint("LEFT", f.tabHistory, "RIGHT", 5, 0)
         f.tabProgress:SetScript("OnClick", function() SetActiveTab(f, "progress") end)
 
-        f.tabBest = T.CreateToggleButton(f, "BEST TIMES", 96, 22)
-        f.tabBest:SetPoint("LEFT", f.tabProgress, "RIGHT", 6, 0)
+        f.tabBest = T.CreateToggleButton(f, "BEST TIMES", 86, 22)
+        f.tabBest:SetPoint("LEFT", f.tabProgress, "RIGHT", 5, 0)
         f.tabBest:SetScript("OnClick", function() SetActiveTab(f, "best") end)
+
+        f.tabGold = T.CreateToggleButton(f, "GOLD", 64, 22)
+        f.tabGold:SetPoint("LEFT", f.tabBest, "RIGHT", 5, 0)
+        f.tabGold:SetScript("OnClick", function() SetActiveTab(f, "gold") end)
 
         -- Timeframe buttons (Progress tab)
         f.progressRange = 14
@@ -712,6 +925,7 @@ function P.ToggleLedger(anchor)
         f.historyPanel = BuildHistoryPanel(f)
         f.progressPanel = BuildProgressPanel(f)
         f.bestPanel = BuildBestTimesPanel(f)
+        f.goldPanel = BuildGoldPanel(f)
 
         ledgerFrame = f
         SetActiveTab(f, "history")
@@ -1154,6 +1368,195 @@ local function RefreshBestTimesTab(f)
     end
 end
 
+local function RefreshGoldTab(f)
+    local p = f.goldPanel
+    for k, btn in pairs(f.rangeBtns) do
+        btn:SetActive(f.progressRange == k)
+    end
+
+    if C.db and GetMoney and not C.db.goldChars[U.GetCharacterKey()] then
+        C.RecordGoldSample()
+    end
+
+    local data = C.GetGoldProgress(f.progressRange)
+
+    -- KPI cards
+    p.totalCard.val:SetText(U.FormatMoneyShort(data.currentTotal))
+    if data.charCount > 1 then
+        p.totalCard.sub:SetText(string.format("Char: %s  ·  %d chars", U.FormatMoneyShort(data.currentChar), data.charCount))
+    else
+        p.totalCard.sub:SetText(string.format("All-time net: %s%s%s",
+            data.allTimeNet >= 0 and U.Colors.hit or U.Colors.lost,
+            data.allTimeNet >= 0 and "+" or "", U.FormatMoneyShort(data.allTimeNet)))
+    end
+
+    p.earnedCard.val:SetText(U.Colors.hit .. "+" .. U.FormatMoneyShort(data.periodEarned) .. U.Colors.endc)
+    local nc = data.periodNet >= 0 and U.Colors.hit or U.Colors.lost
+    p.earnedCard.sub:SetText(string.format("Net %s%s%s%s  ·  Spent %s",
+        nc, data.periodNet >= 0 and "+" or "", U.FormatMoneyShort(data.periodNet), U.Colors.endc,
+        U.FormatMoneyShort(data.periodSpent)))
+
+    p.avgCard.val:SetText(U.Colors.gold .. "+" .. U.FormatMoneyShort(data.avgEarnedPerDay) .. U.Colors.endc)
+    if data.bestDay then
+        p.avgCard.sub:SetText(string.format("Best: %s (+%s)", data.bestDay.label, U.FormatMoneyShort(data.bestDay.earned)))
+    else
+        p.avgCard.sub:SetText(string.format("%d active day%s", data.activeDays, data.activeDays == 1 and "" or "s"))
+    end
+
+    -- Slice to last MAX_DAILY_BARS points
+    local days = data.days
+    local startIdx = math.max(1, #days - MAX_DAILY_BARS + 1)
+    local slice = {}
+    for i = startIdx, #days do
+        slice[#slice + 1] = days[i]
+    end
+    local n = #slice
+    p.balEmpty:SetShown(n == 0)
+    p.earnEmpty:SetShown(data.periodEarned == 0)
+
+    -- Hide all lines & dots initially
+    for i = 1, MAX_DAILY_BARS do
+        p.balCols[i]:Hide()
+        p.balDots[i]:Hide()
+        p.earnBars[i]:Hide()
+        if p.balLines[i] then p.balLines[i]:Hide() end
+    end
+
+    if n == 0 then
+        p.balRightLbl:SetText("")
+        p.balStartLbl:SetText("")
+        p.balMidLbl:SetText("")
+        p.balEndLbl:SetText("")
+        p.earnRightLbl:SetText("")
+        p.earnMaxLbl:SetText("")
+        p.earnStartLbl:SetText("")
+        p.earnEndLbl:SetText("")
+        for i = 1, 3 do p.balYLbl[i]:SetText("") end
+        return
+    end
+
+    local plotX = 56
+    local plotW = 462
+    local balBaseY = 22
+    local balH = 104
+
+    -- Scale tightly around observed balance range (with small padding) so climbs are clearly visible
+    local minB, maxB = slice[1].close, slice[1].close
+    local maxEarn = 0
+    for _, d in ipairs(slice) do
+        if d.close < minB then minB = d.close end
+        if d.close > maxB then maxB = d.close end
+        if d.earned > maxEarn then maxEarn = d.earned end
+    end
+    if maxB == minB then
+        local pad = math.max(10000, math.floor(maxB * 0.10))
+        minB = math.max(0, minB - pad)
+        maxB = maxB + pad
+    else
+        local pad = math.max(100, math.floor((maxB - minB) * 0.12))
+        minB = math.max(0, minB - pad)
+        maxB = maxB + pad
+    end
+    local spanB = math.max(1, maxB - minB)
+
+    p.balYLbl[1]:SetText(U.FormatGoldAxis(minB))
+    p.balYLbl[2]:SetText(U.FormatGoldAxis(minB + spanB * 0.5))
+    p.balYLbl[3]:SetText(U.FormatGoldAxis(maxB))
+    p.balRightLbl:SetText(string.format("%s%s%s vs start",
+        data.periodNet >= 0 and U.Colors.hit or U.Colors.lost,
+        (data.periodNet >= 0 and "+" or "") .. U.FormatMoneyShort(data.periodNet),
+        U.Colors.endc))
+
+    p.balStartLbl:SetText(slice[1].label)
+    p.balMidLbl:SetText(n >= 3 and slice[math.ceil(n / 2)].label or "")
+    p.balEndLbl:SetText(slice[n].label)
+
+    local colW = math.max(6, math.floor(plotW / n))
+    local gap = n > 18 and 2 or 4
+    local barW = math.max(4, math.floor((plotW - gap * (n - 1)) / n))
+    local usedW = barW * n + gap * (n - 1)
+    local startBarX = plotX + math.floor((plotW - usedW) / 2)
+
+    local points = {}
+    for i = 1, n do
+        local d = slice[i]
+        local norm = math.max(0, math.min(1, (d.close - minB) / spanB))
+        local cx = startBarX + (i - 1) * (barW + gap) + barW * 0.5
+        local cy = balBaseY + math.max(2, math.floor(norm * balH))
+        points[i] = { x = cx, y = cy }
+
+        local col = p.balCols[i]
+        col._data = d
+        col:ClearAllPoints()
+        col:SetPoint("BOTTOMLEFT", startBarX + (i - 1) * (barW + gap), balBaseY)
+        col:SetSize(barW, balH)
+        col.area:ClearAllPoints()
+        col.area:SetPoint("BOTTOMLEFT", p.balCard, "BOTTOMLEFT", startBarX + (i - 1) * (barW + gap), balBaseY)
+        col.area:SetSize(barW, math.max(2, cy - balBaseY))
+        col:Show()
+
+        local dot = p.balDots[i]
+        local dotSize = (i == n) and 6 or (n > 20 and 3 or 4)
+        dot:SetSize(dotSize, dotSize)
+        dot:ClearAllPoints()
+        dot:SetPoint("CENTER", p.balCard, "BOTTOMLEFT", cx, cy)
+        if i == n then
+            dot:SetVertexColor(0.37, 0.94, 0.56, 1.00)
+        elseif d.earned > 0 then
+            dot:SetVertexColor(1.00, 0.86, 0.36, 1.00)
+        else
+            dot:SetVertexColor(0.84, 0.72, 0.42, 0.90)
+        end
+        dot:Show()
+    end
+
+    for i = 1, n - 1 do
+        local ln = p.balLines[i]
+        if ln then
+            ln:SetStartPoint("BOTTOMLEFT", p.balCard, points[i].x, points[i].y)
+            ln:SetEndPoint("BOTTOMLEFT", p.balCard, points[i + 1].x, points[i + 1].y)
+            ln:Show()
+        end
+    end
+
+    -- Daily earned bar chart
+    local earnBaseY = 20
+    local earnH = 60
+    local earnSpan = math.max(1, maxEarn)
+    p.earnRightLbl:SetText(maxEarn > 0 and ("Peak +" .. U.FormatMoneyShort(maxEarn)) or "")
+    p.earnMaxLbl:SetText(maxEarn > 0 and U.FormatGoldAxis(maxEarn) or "")
+    p.earnStartLbl:SetText(slice[1].label)
+    p.earnEndLbl:SetText(slice[n].label)
+
+    for i = 1, n do
+        local d = slice[i]
+        local bf = p.earnBars[i]
+        bf._data = d
+        local x = startBarX + (i - 1) * (barW + gap)
+        bf:ClearAllPoints()
+        bf:SetPoint("BOTTOMLEFT", x, earnBaseY)
+        bf:SetSize(barW, earnH)
+        bf.tex:ClearAllPoints()
+        bf.cap:ClearAllPoints()
+        if d.earned > 0 then
+            local h = math.max(3, math.floor((d.earned / earnSpan) * earnH))
+            bf.tex:SetPoint("BOTTOMLEFT", p.earnCard, "BOTTOMLEFT", x, earnBaseY + 1)
+            bf.tex:SetSize(barW, h)
+            bf.tex:SetVertexColor(U.RGB.hit[1], U.RGB.hit[2], U.RGB.hit[3], 0.88)
+            bf.cap:SetPoint("BOTTOMLEFT", bf.tex, "TOPLEFT", 0, 0)
+            bf.cap:SetSize(barW, 2)
+            bf.cap:SetVertexColor(1.00, 0.84, 0.36, 0.96)
+            bf.cap:Show()
+        else
+            bf.tex:SetPoint("BOTTOMLEFT", p.earnCard, "BOTTOMLEFT", x, earnBaseY + 1)
+            bf.tex:SetSize(barW, 1)
+            bf.tex:SetVertexColor(0.42, 0.36, 0.28, 0.30)
+            bf.cap:Hide()
+        end
+        bf:Show()
+    end
+end
+
 function P.RefreshLedger()
     if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
     local f = ledgerFrame
@@ -1172,6 +1575,8 @@ function P.RefreshLedger()
         RefreshProgressTab(f)
     elseif f.activeTab == "best" then
         RefreshBestTimesTab(f)
+    elseif f.activeTab == "gold" then
+        RefreshGoldTab(f)
     else
         RefreshHistoryTab(f)
     end
