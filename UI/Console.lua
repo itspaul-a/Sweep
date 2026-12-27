@@ -582,20 +582,60 @@ function Con.Build()
     addInput:SetPoint("LEFT", addLabel, "RIGHT", 8, 0)
     f.addInput = addInput
 
-    -- Support Shift-clicking items from bags/chat into the Add box
-    hooksecurefunc("ChatEdit_InsertLink", function(text)
-        if addInput:HasFocus() and text then
-            addInput:SetText(text)
-        end
-    end)
+    -- Autocomplete dropdown (opens upward above addInput so it never clips off-screen)
+    local DROP_ROWS = 8
+    local DROP_ROW_H = 22
+    local dropFrame = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    dropFrame:SetPoint("BOTTOMLEFT", addInput, "TOPLEFT", 0, 3)
+    dropFrame:SetSize(626, DROP_ROWS * DROP_ROW_H + 8)
+    dropFrame:SetFrameLevel(f:GetFrameLevel() + 25)
+    T.ApplyPanel(dropFrame, { 0.065, 0.048, 0.032, 0.98 }, U.Colors.borderGold)
+    dropFrame:Hide()
+    f.addDropdown = dropFrame
 
-    local function DoAddItem()
-        local raw = addInput:GetText()
-        if U.Trim(raw) == "" then return end
-        local entry, status = C.AddItem(raw)
+    local dropMatches = {}
+    local dropIndex = 0
+    local dropRows = {}
+    local browseTimer = nil
+    local lastQueuedQuery = nil
+
+    local function HighlightMatch(name, matchStart, matchLen)
+        if matchStart and matchLen and matchLen > 0 then
+            local pre = name:sub(1, matchStart - 1)
+            local mid = name:sub(matchStart, matchStart + matchLen - 1)
+            local post = name:sub(matchStart + matchLen)
+            return U.Colors.text .. pre .. U.Colors.gold .. mid .. U.Colors.text .. post .. U.Colors.endc
+        end
+        return U.Colors.text .. name .. U.Colors.endc
+    end
+
+    local function HideDropdown()
+        dropFrame:Hide()
+        dropIndex = 0
+        dropMatches = {}
+    end
+
+    local function UpdateDropdownSelection()
+        for i = 1, DROP_ROWS do
+            local r = dropRows[i]
+            if r and r:IsShown() then
+                if i == dropIndex then
+                    T.ApplyBox(r, { 0.28, 0.19, 0.07, 0.98 }, U.Colors.borderGold, T.ROW_BACKDROP)
+                else
+                    T.ApplyBox(r, { 0.085, 0.062, 0.042, 0.92 }, { 0.28, 0.22, 0.14, 0.45 }, T.ROW_BACKDROP)
+                end
+            end
+        end
+    end
+
+    local function AddByIDOrInput(itemIDOrRaw)
+        if itemIDOrRaw == nil then return end
+        local entry, status = C.AddItem(itemIDOrRaw)
         if entry then
             addInput:SetText("")
+            HideDropdown()
             addInput:ClearFocus()
+            lastQueuedQuery = nil
             E.SelectItem(entry.itemID)
             if status == "added" and C_Item and C_Item.RequestLoadItemDataByID then
                 pcall(C_Item.RequestLoadItemDataByID, entry.itemID)
@@ -603,7 +643,192 @@ function Con.Build()
         end
     end
 
+    for i = 1, DROP_ROWS do
+        local row = CreateFrame("Button", nil, dropFrame, "BackdropTemplate")
+        row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * DROP_ROW_H)
+        row:SetSize(618, DROP_ROW_H - 1)
+        row:SetFrameLevel(dropFrame:GetFrameLevel() + 2)
+        T.ApplyBox(row, { 0.085, 0.062, 0.042, 0.92 }, { 0.28, 0.22, 0.14, 0.45 }, T.ROW_BACKDROP)
+
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(16, 16)
+        icon:SetPoint("LEFT", 6, 0)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.icon = icon
+
+        local nameTxt = T.CreateText(row, 10, nil, "LEFT", "MIDDLE")
+        nameTxt:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+        nameTxt:SetWidth(490)
+        row.nameTxt = nameTxt
+
+        local tagTxt = T.CreateText(row, 8, nil, "RIGHT", "MIDDLE")
+        tagTxt:SetPoint("RIGHT", -8, 0)
+        tagTxt:SetWidth(90)
+        row.tagTxt = tagTxt
+
+        row:SetScript("OnEnter", function()
+            dropIndex = i
+            UpdateDropdownSelection()
+        end)
+        row:SetScript("OnMouseDown", function()
+            if row.match then
+                AddByIDOrInput(row.match.itemID)
+            end
+        end)
+        row:Hide()
+        dropRows[i] = row
+    end
+
+    local function RefreshAddDropdown()
+        if not addInput:HasFocus() then
+            HideDropdown()
+            return
+        end
+        local raw = U.Trim(addInput:GetText() or "")
+        if raw == "" or raw:find("item:%d+") then
+            HideDropdown()
+            return
+        end
+
+        dropMatches = C.SearchKnownItems(raw, DROP_ROWS)
+        if #dropMatches == 0 then
+            HideDropdown()
+            return
+        end
+
+        if dropIndex > #dropMatches then
+            dropIndex = #dropMatches
+        elseif dropIndex < 1 then
+            dropIndex = 1
+        end
+
+        for i = 1, DROP_ROWS do
+            local r = dropRows[i]
+            local m = dropMatches[i]
+            if m then
+                r.match = m
+                local iconTex = m.icon
+                if not iconTex then
+                    local meta = U.GetItemInfoSafe(m.itemID)
+                    iconTex = meta and meta.texture
+                    if meta and meta.name then
+                        C.LearnKnownItem(m.itemID, meta.name, iconTex)
+                    end
+                end
+                r.icon:SetTexture(iconTex or "Interface\\Icons\\INV_Misc_QuestionMark")
+                r.nameTxt:SetText(HighlightMatch(m.name, m.matchStart, m.matchLen))
+                if m.inWatchlist then
+                    r.tagTxt:SetText(U.Colors.gold .. "watching" .. U.Colors.endc)
+                elseif m.inBag then
+                    r.tagTxt:SetText(U.Colors.buy .. "in bags" .. U.Colors.endc)
+                else
+                    r.tagTxt:SetText(U.Colors.textMute .. "#" .. m.itemID .. U.Colors.endc)
+                end
+                r:Show()
+            else
+                r.match = nil
+                r:Hide()
+            end
+        end
+
+        dropFrame:SetHeight(#dropMatches * DROP_ROW_H + 8)
+        dropFrame:Show()
+        UpdateDropdownSelection()
+    end
+
+    local function ScheduleBrowseQuery(raw)
+        if browseTimer and browseTimer.Cancel then
+            browseTimer:Cancel()
+            browseTimer = nil
+        end
+        raw = U.Trim(raw or "")
+        if not E.ahOpen or #raw < 2 or raw:match("^%d+$") or raw:find("item:%d+") or raw == lastQueuedQuery then
+            return
+        end
+        if C_Timer and C_Timer.NewTimer then
+            browseTimer = C_Timer.NewTimer(0.35, function()
+                browseTimer = nil
+                if addInput:HasFocus() and U.Trim(addInput:GetText() or "") == raw then
+                    lastQueuedQuery = raw
+                    E.QueueBrowseSearch(raw)
+                end
+            end)
+        end
+    end
+
+    -- Support Shift-clicking items from bags/chat into the Add box
+    hooksecurefunc("ChatEdit_InsertLink", function(text)
+        if addInput:HasFocus() and text then
+            addInput:SetText(text)
+            HideDropdown()
+        end
+    end)
+
+    local function DoAddItem()
+        if dropFrame:IsShown() and dropIndex >= 1 and dropMatches[dropIndex] then
+            AddByIDOrInput(dropMatches[dropIndex].itemID)
+            return
+        end
+        local raw = addInput:GetText()
+        if U.Trim(raw) == "" then return end
+        AddByIDOrInput(raw)
+    end
+
+    addInput:HookScript("OnTextChanged", function(self, userInput)
+        dropIndex = 0
+        RefreshAddDropdown()
+        if userInput then
+            ScheduleBrowseQuery(self:GetText())
+        end
+    end)
     addInput:SetScript("OnEnterPressed", DoAddItem)
+    addInput:SetScript("OnEscapePressed", function(self)
+        if dropFrame:IsShown() then
+            HideDropdown()
+        else
+            self:ClearFocus()
+        end
+    end)
+    addInput:SetScript("OnTabPressed", function()
+        if dropFrame:IsShown() and #dropMatches > 0 then
+            local pick = dropMatches[math.max(1, dropIndex)]
+            if pick then
+                addInput:SetText(pick.name)
+                addInput:SetCursorPosition(#pick.name)
+                RefreshAddDropdown()
+            end
+        end
+    end)
+    addInput:SetScript("OnKeyDown", function(_, key)
+        if not dropFrame:IsShown() or #dropMatches == 0 then return end
+        if key == "DOWN" then
+            dropIndex = (dropIndex % #dropMatches) + 1
+            UpdateDropdownSelection()
+        elseif key == "UP" then
+            dropIndex = ((dropIndex - 2) % #dropMatches) + 1
+            UpdateDropdownSelection()
+        end
+    end)
+    addInput:SetScript("OnEditFocusLost", function()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.12, function()
+                if not dropFrame:IsMouseOver() and not addInput:HasFocus() then
+                    HideDropdown()
+                end
+            end)
+        else
+            HideDropdown()
+        end
+    end)
+    addInput:SetScript("OnEditFocusGained", function()
+        RefreshAddDropdown()
+    end)
+
+    E.SubscribeBrowse(function()
+        if addInput:HasFocus() then
+            RefreshAddDropdown()
+        end
+    end)
 
     local addBtn = T.CreateButton(f, "Add", 110, 22, "red")
     addBtn:SetPoint("LEFT", addInput, "RIGHT", 8, 0)

@@ -21,6 +21,9 @@ E.throttleReady = true
 E.pending = nil          -- { itemID, name, qty, unitPrice, avgPrice, totalPrice, maxUnitPrice, floor, tag, isSkipScan, confirmedUnit, confirmedTotal, priceIncreased }
 E.lastTimedOutPending = nil -- { pending, at } briefly retained in case a lagged purchase still succeeds
 E.pendingPost = nil      -- { itemID, name, qty, unitPrice, totalPrice, floor, tag, sentAt, needsConfirm }
+E.pendingBrowseQuery = nil
+E.deferAutoScanUntil = 0
+E.browseListeners = {}
 E.bagsDirty = true
 E.bagPostCache = nil
 E.mailboxInRange = false
@@ -386,6 +389,78 @@ function E.MailHelperClick()
     E.statusText = msg
     U.Print(msg)
     FireUpdate()
+end
+
+function E.SubscribeBrowse(cb)
+    if type(cb) == "function" then
+        table.insert(E.browseListeners, cb)
+    end
+end
+
+local function FireBrowseUpdate()
+    for _, cb in ipairs(E.browseListeners) do
+        cb()
+    end
+end
+
+function E.QueueBrowseSearch(query)
+    if not E.ahOpen or not C_AuctionHouse or not C_AuctionHouse.SendBrowseQuery then
+        return false
+    end
+    query = U.Trim(tostring(query or ""))
+    if #query < 2 or query:match("^%d+$") or query:find("item:%d+") then
+        return false
+    end
+    E.pendingBrowseQuery = query
+    -- Give the user's autocomplete query priority over background auto-scan briefly
+    E.deferAutoScanUntil = U.Now() + 1.25
+    return true
+end
+
+local function HarvestBrowseList(list)
+    if type(list) ~= "table" or not C_AuctionHouse then return 0 end
+    local learned = 0
+    for _, r in ipairs(list) do
+        local key = r and r.itemKey
+        local id = key and key.itemID
+        if id and id > 0 then
+            local name, icon
+            if C_AuctionHouse.GetItemKeyInfo then
+                local ok, info = pcall(C_AuctionHouse.GetItemKeyInfo, key)
+                if ok and type(info) == "table" and info.itemName and info.itemName ~= "" then
+                    name = info.itemName
+                    icon = info.iconFileID
+                end
+            end
+            if not name then
+                local meta = U.GetItemInfoSafe(id)
+                if meta then
+                    name = meta.name
+                    icon = meta.texture
+                end
+            end
+            if name and C.LearnKnownItem(id, name, icon) then
+                learned = learned + 1
+            end
+        end
+    end
+    return learned
+end
+
+function E.OnBrowseResultsUpdated()
+    if not C_AuctionHouse or not C_AuctionHouse.GetBrowseResults then return end
+    local ok, list = pcall(C_AuctionHouse.GetBrowseResults)
+    if ok and HarvestBrowseList(list) > 0 then
+        FireBrowseUpdate()
+    else
+        FireBrowseUpdate()
+    end
+end
+
+function E.OnBrowseResultsAdded(added)
+    if HarvestBrowseList(added) > 0 then
+        FireBrowseUpdate()
+    end
 end
 
 function E.OnThrottleUpdate()
@@ -1064,7 +1139,24 @@ function E.Tick()
         return
     end
 
-    if E.state == E.STATE_IDLE and C.db.modes.autoScan and not C.db.modes.post then
+    if E.state == E.STATE_IDLE and E.pendingBrowseQuery and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
+        if C_AuctionHouse.IsThrottledMessageSystemReady then
+            E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
+        end
+        if E.throttleReady then
+            local q = E.pendingBrowseQuery
+            E.pendingBrowseQuery = nil
+            pcall(C_AuctionHouse.SendBrowseQuery, {
+                searchString = q,
+                filters = {},
+                itemClassFilters = {},
+                sorts = {},
+            })
+            return
+        end
+    end
+
+    if E.state == E.STATE_IDLE and C.db.modes.autoScan and not C.db.modes.post and now >= (E.deferAutoScanUntil or 0) then
         local interval = tonumber(C.db.defaults.scanInterval) or 0.25
         if (now - E.lastScanSentAt) >= interval then
             E.SendNextScan()

@@ -50,6 +50,8 @@ local EVENTS = {
     "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
     "COMMODITY_SEARCH_RESULTS_UPDATED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
     "COMMODITY_PRICE_UPDATED",
     "COMMODITY_PRICE_UNAVAILABLE",
     "COMMODITY_PURCHASE_SUCCEEDED",
@@ -98,6 +100,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
         E.OnCommoditySearchResultsUpdated(arg1)
 
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+        E.OnBrowseResultsUpdated()
+
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+        E.OnBrowseResultsAdded(arg1)
+
     elseif event == "COMMODITY_PRICE_UPDATED" then
         E.OnCommodityPriceUpdated(arg1, arg2)
 
@@ -138,7 +146,13 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
                 if info then
                     entry.name = info.name
                     entry.icon = info.texture
+                    C.LearnKnownItem(arg1, info.name, info.texture)
                     E.Notify()
+                end
+            else
+                local info = U.GetItemInfoSafe(arg1)
+                if info and info.name then
+                    C.LearnKnownItem(arg1, info.name, info.texture)
                 end
             end
         end

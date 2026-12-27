@@ -4,6 +4,16 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Add-Item Search Autocomplete Dropdown
+
+### New Features
+- **Upward autocomplete dropdown (`UI/Console.lua`):** Typing in the bottom **Add item** box now opens a matching-items dropdown (up to 8 rows) with icons, gold-highlighted matched letters, and `watching` / `in bags` / `#itemID` badges.
+- **Keyboard & mouse support:** Supports `Up` / `Down` arrows to select, `Tab` to autocomplete into the input, `Enter` or click to add immediately, and `Escape` to dismiss.
+- **Persistent multi-source item index (`Core/Config.lua`):** Stores up to 1,500 known items in `SweepDB.knownItems`, seeded from your watchlist, ledger, bags, `GET_ITEM_INFO_RECEIVED`, and Auction House browse results. Escapes Lua pattern characters safely when matching word starts and ranks exact → prefix → word-start → ID-prefix → substring.
+- **Live AH browse lookup (`Core/Engine.lua`, `Main.lua`):** Listens to `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `AUCTION_HOUSE_BROWSE_RESULTS_ADDED` to harvest real WoW Forever items automatically. Typing 2+ characters while the AH is open schedules a debounced `SendBrowseQuery` (0.35s) and briefly yields background auto-scan so live matches appear promptly.
+
+---
+
 ## 2026-12-27 — Candlestick Chart Tab & Posting Fixes
 
 ### New Features

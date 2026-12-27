@@ -44,10 +44,12 @@ local DEFAULT_DB = {
     dailyGold = {},     -- ["YYYY-MM-DD"] = { open, close, high, low, earned, spent }
     goldBaseline = nil, -- initial tracked account copper total
     priceCandles = {},  -- [itemID] = { m15 = {...}, d1 = {...} }
+    knownItems = {},    -- [itemID] = { name = "...", icon = ..., ts = epoch }
     maxLedger = 500,
     maxDailyDays = 365,
     maxCandles15m = 192, -- ~48h of 15-minute candles per watched item
     maxCandles1d = 90,   -- ~90 days of daily candles per watched item
+    maxKnownItems = 1500,
     selectedItemID = nil,
 }
 
@@ -131,6 +133,21 @@ function C.Init()
     if type(C.db.priceCandles) ~= "table" then
         C.db.priceCandles = {}
     end
+    if type(C.db.knownItems) ~= "table" then
+        C.db.knownItems = {}
+    end
+
+    -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
+    for _, e in ipairs(C.db.watchlist or {}) do
+        if e.itemID and e.name then
+            C.LearnKnownItem(e.itemID, e.name, e.icon)
+        end
+    end
+    for _, r in ipairs(C.db.ledger or {}) do
+        if r.itemID and r.name then
+            C.LearnKnownItem(r.itemID, r.name, nil)
+        end
+    end
 
     -- One-time backfill from existing ledger entries so progress & best-time views aren't empty
     if not C.db.statsBackfilled then
@@ -211,6 +228,7 @@ function C.AddItem(itemInput, opts, silent)
     if not C.db.selectedItemID then
         C.db.selectedItemID = itemID
     end
+    C.LearnKnownItem(entry.itemID, entry.name, entry.icon)
 
     if not silent then
         U.Print(U.Colors.hit .. "Added:|r " .. entry.name .. " (" .. itemID .. ")")
@@ -314,6 +332,21 @@ function C.EnsureDayBucket(dateKey)
     end
     if type(C.db.priceCandles) ~= "table" then
         C.db.priceCandles = {}
+    end
+    if type(C.db.knownItems) ~= "table" then
+        C.db.knownItems = {}
+    end
+
+    -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
+    for _, e in ipairs(C.db.watchlist or {}) do
+        if e.itemID and e.name then
+            C.LearnKnownItem(e.itemID, e.name, e.icon)
+        end
+    end
+    for _, r in ipairs(C.db.ledger or {}) do
+        if r.itemID and r.name then
+            C.LearnKnownItem(r.itemID, r.name, nil)
+        end
     end
     local dk = dateKey or U.DateKey()
     local b = C.db.dailyStats[dk]
@@ -516,6 +549,21 @@ function C.RecordPriceSample(itemID, price, totalQty, underMaxQty, ts)
     if type(C.db.priceCandles) ~= "table" then
         C.db.priceCandles = {}
     end
+    if type(C.db.knownItems) ~= "table" then
+        C.db.knownItems = {}
+    end
+
+    -- Seed knownItems from existing watchlist & ledger so autocomplete works immediately
+    for _, e in ipairs(C.db.watchlist or {}) do
+        if e.itemID and e.name then
+            C.LearnKnownItem(e.itemID, e.name, e.icon)
+        end
+    end
+    for _, r in ipairs(C.db.ledger or {}) do
+        if r.itemID and r.name then
+            C.LearnKnownItem(r.itemID, r.name, nil)
+        end
+    end
     local store = C.db.priceCandles[itemID]
     if type(store) ~= "table" then
         store = { m15 = {}, d1 = {} }
@@ -632,6 +680,182 @@ function C.GetPriceCandles(itemID, tf, maxCount)
         last = last,
         tf = tf,
     }
+end
+
+-- ============================================================================
+-- Known-item autocomplete index (watchlist + ledger + bags + AH browse results)
+-- ============================================================================
+
+local knownItemCount = nil
+
+function C.LearnKnownItem(itemID, name, icon)
+    if not C.db or not itemID then return false end
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return false end
+    name = U.Trim(tostring(name or ""))
+    if name == "" or name:match("^Item #%d+$") then
+        return false
+    end
+
+    if type(C.db.knownItems) ~= "table" then
+        C.db.knownItems = {}
+        knownItemCount = 0
+    end
+
+    local existing = C.db.knownItems[itemID]
+    local now = U.Epoch()
+    if existing then
+        local changed = false
+        if existing.name ~= name then
+            existing.name = name
+            changed = true
+        end
+        if icon and existing.icon ~= icon then
+            existing.icon = icon
+            changed = true
+        end
+        existing.ts = now
+        return changed
+    end
+
+    if knownItemCount == nil then
+        knownItemCount = 0
+        for _ in pairs(C.db.knownItems) do
+            knownItemCount = knownItemCount + 1
+        end
+    end
+
+    local cap = C.db.maxKnownItems or 1500
+    if knownItemCount >= cap then
+        -- Evict oldest non-watchlisted entry
+        local oldestID, oldestTs = nil, math.huge
+        for id, rec in pairs(C.db.knownItems) do
+            if not C.GetItemEntry(id) and (rec.ts or 0) < oldestTs then
+                oldestID = id
+                oldestTs = rec.ts or 0
+            end
+        end
+        if oldestID then
+            C.db.knownItems[oldestID] = nil
+            knownItemCount = knownItemCount - 1
+        end
+    end
+
+    C.db.knownItems[itemID] = {
+        name = name,
+        icon = icon,
+        ts = now,
+    }
+    knownItemCount = knownItemCount + 1
+    return true
+end
+
+function C.HarvestBagKnownItems()
+    local getNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    local getItemInfo = (C_Container and C_Container.GetContainerItemInfo) or nil
+    if not getNumSlots then return {} end
+
+    local inBags = {}
+    for bag = 0, 4 do
+        local numSlots = getNumSlots(bag) or 0
+        for slot = 1, numSlots do
+            local itemID
+            if getItemInfo then
+                local info = getItemInfo(bag, slot)
+                itemID = info and info.itemID
+            elseif GetContainerItemInfo then
+                local _, _, _, _, _, _, _, _, _, id = GetContainerItemInfo(bag, slot)
+                itemID = id
+            end
+            if itemID then
+                inBags[itemID] = true
+                local meta = U.GetItemInfoSafe(itemID)
+                if meta and meta.name then
+                    C.LearnKnownItem(itemID, meta.name, meta.texture)
+                end
+            end
+        end
+    end
+    return inBags
+end
+
+function C.SearchKnownItems(query, limit)
+    limit = limit or 8
+    query = U.Trim(tostring(query or "")):lower()
+    if query == "" or not C.db then
+        return {}
+    end
+
+    local inBags = C.HarvestBagKnownItems()
+    local isNumeric = query:match("^%d+$") ~= nil
+    local escapedQuery = query:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    local matches = {}
+
+    local function ScoreItem(id, name, icon)
+        local lower = name:lower()
+        local score = 0
+        local matchStart = nil
+        if lower == query then
+            score = 100
+            matchStart = 1
+        elseif lower:sub(1, #query) == query then
+            score = 80
+            matchStart = 1
+        else
+            local ws = lower:find("%f[%w]" .. escapedQuery, 1)
+            if ws then
+                score = 60
+                matchStart = ws
+            else
+                local sub = lower:find(query, 1, true)
+                if sub then
+                    score = 40
+                    matchStart = sub
+                elseif isNumeric and tostring(id):find(query, 1, true) == 1 then
+                    score = 50
+                end
+            end
+        end
+        if score > 0 then
+            matches[#matches + 1] = {
+                itemID = id,
+                name = name,
+                icon = icon,
+                score = score,
+                matchStart = matchStart,
+                matchLen = matchStart and #query or 0,
+                inWatchlist = C.GetItemEntry(id) ~= nil,
+                inBag = inBags[id] == true,
+            }
+        end
+    end
+
+    local seen = {}
+    for id, rec in pairs(C.db.knownItems or {}) do
+        if rec and rec.name then
+            seen[id] = true
+            ScoreItem(id, rec.name, rec.icon)
+        end
+    end
+    for _, e in ipairs(C.db.watchlist or {}) do
+        if e.itemID and e.name and not seen[e.itemID] then
+            seen[e.itemID] = true
+            ScoreItem(e.itemID, e.name, e.icon)
+        end
+    end
+
+    table.sort(matches, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        if #a.name ~= #b.name then return #a.name < #b.name end
+        return a.name:lower() < b.name:lower()
+    end)
+
+    if #matches > limit then
+        local out = {}
+        for i = 1, limit do out[i] = matches[i] end
+        return out
+    end
+    return matches
 end
 
 function C.GetGoldProgress(maxDays)

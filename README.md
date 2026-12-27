@@ -22,7 +22,8 @@ A lightweight commodity Auction House sniper console for **World of Warcraft For
    - **Max sweep qty:** Maximum units Sweep will buy in a single purchase.
    - **Tag:** Optional label (e.g., `bank`) shown on the watchlist row, live feed, and ledger.
    - **Post floor %:** Safety floor percentage used by **POST** mode.
-3. Add items from the bottom **Add item** box using an item **name**, **itemID**, or **Shift-click** link. Use the checkboxes to toggle individual items on or off.
+3. Add items from the bottom **Add item** box using an item **name** (with a live autocomplete dropdown), **itemID**, or **Shift-click** link. Use the checkboxes to toggle individual items on or off.
+   - As you type, the dropdown matches your bags, watchlist, ledger, and cached Auction House browse results (with gold substring highlighting, `watching` / `in bags` tags, `Up`/`Down`/`Tab`/`Enter` keyboard navigation, and automatic debounced AH browse lookup while the AH is open).
 
 ## The 2-Tap Snipe Loop
 
