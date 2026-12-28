@@ -4,6 +4,22 @@ A lightweight commodity Auction House sniper console for **World of Warcraft For
 
 **Sweep** continuously scans a watchlist of stackable (commodity) items and guides you through a fast, safe 2-tap buying flow whenever listings drop below your target price.
 
+<p align="center">
+  <img src="docs/images/console.png" alt="Sweep Sniper Console" width="760">
+</p>
+
+## Screenshots
+
+| Candlestick Chart (`CHART`) | Ledger History (`HISTORY`) |
+| :---: | :---: |
+| <img src="docs/images/chart.png" alt="Sweep Candlestick Chart" width="420"> | <img src="docs/images/ledger-history.png" alt="Sweep Ledger History" width="420"> |
+| **OHLC candles with `Avg Sell`, `Floor`, `Max Buy`, `Avg Buy`, `SMA`, and `B`/`S` markers** | **Transaction history with net estimated profit (after 5% AH cut), ROI, and CSV export** |
+
+<p align="center">
+  <img src="docs/images/best-times.png" alt="Sweep Best Times to Scan" width="560"><br>
+  <em><strong>Best Times to Scan:</strong> Automatically tracks local-hour hit rates &amp; profits to highlight your best hour and 2-hour window</em>
+</p>
+
 ## Compatibility
 
 - **Client:** WoW Forever (`## Interface: 16001`)
