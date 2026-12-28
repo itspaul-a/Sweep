@@ -196,6 +196,52 @@ SlashCmdList["SWEEP"] = function(msg)
     elseif cmd == "chart" then
         Con.Show()
         ns.Popups.ShowLedgerTab(SweepConsoleFrame, "chart")
+    elseif cmd == "tools" then
+        Con.Show()
+        ns.Popups.ToggleTools(SweepConsoleFrame)
+    elseif cmd == "export" then
+        Con.Show()
+        ns.Popups.ShowTextModal("Export Watchlist", C.ExportWatchlist(), SweepConsoleFrame)
+    elseif cmd == "import" then
+        Con.Show()
+        ns.Popups.ShowTextModal("Import Watchlist / Auctionator", "", SweepConsoleFrame, "Import", function(txt)
+            local a, sk = C.ImportWatchlist(txt)
+            U.Print(string.format("Imported %d item%s (%d skipped).", a, a == 1 and "" or "s", sk))
+            E.Notify()
+        end)
+    elseif cmd == "scale" and rest ~= "" then
+        local sc = tonumber(rest)
+        if sc and sc >= 0.7 and sc <= 1.4 then
+            C.db.ui.scale = sc
+            if SweepConsoleFrame then SweepConsoleFrame:SetScale(sc) end
+            U.Print("UI scale set to " .. string.format("%.2f", sc))
+        else
+            U.Print("Usage: /sweep scale <0.7-1.4>")
+        end
+    elseif cmd == "reserve" then
+        local val = U.ParseMoneyInput(rest)
+        if val and val >= 0 then
+            C.db.defaults.goldReserve = val
+            U.Print("Gold reserve set to " .. U.FormatMoneyShort(val))
+        else
+            U.Print("Gold reserve: " .. U.FormatMoneyShort(C.db.defaults.goldReserve or 0))
+        end
+    elseif cmd == "cap" then
+        local val = U.ParseMoneyInput(rest)
+        if val and val >= 0 then
+            C.db.defaults.sessionSpendCap = val
+            U.Print("Session spend cap set to " .. (val > 0 and U.FormatMoneyShort(val) or "unlimited"))
+        else
+            local cur = C.db.defaults.sessionSpendCap or 0
+            U.Print("Session spend cap: " .. (cur > 0 and U.FormatMoneyShort(cur) or "unlimited"))
+        end
+    elseif cmd == "group" and rest ~= "" then
+        local gname, toggle = rest:match("^(%S+)%s*(.*)$")
+        toggle = (toggle or ""):lower()
+        local on = (toggle ~= "off" and toggle ~= "0" and toggle ~= "false")
+        local n = C.SetGroupEnabled(gname, on)
+        E.Notify()
+        U.Print(string.format("Group '%s': %s (%d items)", gname or "", on and "ON" or "OFF", n))
     elseif cmd == "reset" then
         E.ResetSession()
         U.Print("Session stats reset.")
@@ -203,6 +249,6 @@ SlashCmdList["SWEEP"] = function(msg)
         C.db.ui.autoShowWithAH = not C.db.ui.autoShowWithAH
         U.Print("Auto-show with AH: " .. (C.db.ui.autoShowWithAH and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
     else
-        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|release|reset|autoshow]")
+        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|group <name> <on|off>|release|reset|autoshow]")
     end
 end

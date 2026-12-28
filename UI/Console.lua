@@ -158,8 +158,12 @@ function Con.Build()
     end)
     f.mailBtn = mailBtn
 
+    local toolsBtn = T.CreateButton(f, "TOOLS", 56, 20, "default")
+    toolsBtn:SetPoint("RIGHT", mailBtn, "LEFT", -6, 0)
+    toolsBtn:SetScript("OnClick", function() P.ToggleTools(f) end)
+
     local bindHint = T.CreateText(f, 9, { 0.84, 0.74, 0.52, 1 }, "RIGHT", "MIDDLE")
-    bindHint:SetPoint("RIGHT", mailBtn, "LEFT", -10, 0)
+    bindHint:SetPoint("RIGHT", toolsBtn, "LEFT", -10, 0)
     f.bindHint = bindHint
 
     local headerSep = T.CreateDivider(f, false, 1)
@@ -365,7 +369,25 @@ function Con.Build()
 
     local wlHint = T.CreateText(sniperBody, 9, { 0.68, 0.60, 0.48, 1 }, "RIGHT", "MIDDLE")
     wlHint:SetPoint("TOPRIGHT", -2, -1)
-    wlHint:SetText("right-click: settings")
+    wlHint:SetText("right-click: actions")
+
+    local sortBtn = CreateFrame("Button", nil, sniperBody)
+    sortBtn:SetSize(74, 14)
+    sortBtn:SetPoint("LEFT", hideOffBtn, "RIGHT", 6, 0)
+    local sortTxt = T.CreateText(sortBtn, 9, { 0.92, 0.78, 0.42, 1 }, "LEFT", "MIDDLE")
+    sortTxt:SetAllPoints()
+    local SORT_MODES = { "manual", "discount", "hit", "name" }
+    sortBtn:SetScript("OnClick", function()
+        if not C.db then return end
+        local cur = C.db.ui.watchlistSort or "manual"
+        local idx = 1
+        for i, m in ipairs(SORT_MODES) do
+            if m == cur then idx = i; break end
+        end
+        C.db.ui.watchlistSort = SORT_MODES[(idx % #SORT_MODES) + 1]
+        Con.Refresh()
+    end)
+    f.sortTxt = sortTxt
 
     local wlPanel = CreateFrame("Frame", nil, sniperBody, "BackdropTemplate")
     wlPanel:SetPoint("TOPLEFT", RIGHT_X, -15)
@@ -443,7 +465,7 @@ function Con.Build()
         row:SetScript("OnClick", function(self, button)
             if not self.entry then return end
             if button == "RightButton" then
-                P.ShowItemSettings(self.entry.itemID, f)
+                P.ShowWatchlistMenu(self.entry, f)
             else
                 E.SelectItem(self.entry.itemID)
             end
@@ -880,10 +902,88 @@ function Con.Build()
     E.Subscribe(function()
         E.dirty = true
         if P.RefreshLedger then P.RefreshLedger() end
+        if P.RefreshTools then P.RefreshTools() end
     end)
 
+    Con.CreateMinimapButton()
     Con.Refresh()
     return f
+end
+
+-- Draggable minimap button (left-click: console, right-click: ledger)
+local minimapBtn
+local function UpdateMinimapButtonPos()
+    if not minimapBtn or not Minimap then return end
+    local angle = math.rad((C.db and C.db.ui and C.db.ui.minimapAngle) or 220)
+    local r = 80
+    minimapBtn:ClearAllPoints()
+    minimapBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * r, math.sin(angle) * r)
+end
+
+function Con.CreateMinimapButton()
+    if minimapBtn or not Minimap then return minimapBtn end
+    local b = CreateFrame("Button", "SweepMinimapButton", Minimap)
+    b:SetSize(31, 31)
+    b:SetFrameStrata("MEDIUM")
+    b:SetFrameLevel(8)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:RegisterForDrag("LeftButton")
+
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("CENTER", 0, 0)
+
+    local icon = b:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    icon:SetSize(18, 18)
+    icon:SetPoint("CENTER", 0, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local border = b:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(52, 52)
+    border:SetPoint("TOPLEFT", 0, 0)
+
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    b:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            Con.Show()
+            P.ToggleLedger(SweepConsoleFrame)
+        else
+            Con.Toggle()
+        end
+    end)
+    b:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local s = Minimap:GetEffectiveScale() or 1
+            cx, cy = cx / s, cy / s
+            local deg = math.deg(math.atan2(cy - my, cx - mx))
+            if C.db and C.db.ui then
+                C.db.ui.minimapAngle = deg
+            end
+            UpdateMinimapButtonPos()
+        end)
+    end)
+    b:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("SWEEP", 1.00, 0.84, 0.36)
+        GameTooltip:AddLine("Left-click: Toggle console", 0.90, 0.84, 0.72)
+        GameTooltip:AddLine("Right-click: Toggle Ledger", 0.90, 0.84, 0.72)
+        GameTooltip:AddLine("Drag: Move around minimap", 0.72, 0.66, 0.54)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    minimapBtn = b
+    UpdateMinimapButtonPos()
+    return b
 end
 
 function Con.GetVisibleWatchlist()
@@ -894,6 +994,11 @@ function Con.GetVisibleWatchlist()
         if not hideOff or entry.enabled then
             out[#out + 1] = entry
         end
+    end
+    if C.GetSortedWatchlistCopy then
+        return C.GetSortedWatchlistCopy(out, C.db.ui.watchlistSort or "manual", E.itemStates, function(e, st)
+            return (C.ComputeMaxPrice(e, st))
+        end)
     end
     return out
 end
@@ -1178,6 +1283,9 @@ function Con.Refresh()
     local onCount, totalCount = C.CountEnabled()
     f.wlCount:SetText(string.format("%d/%d on", onCount, totalCount))
     f.hideOffTxt:SetText(C.db.ui.hideOff and "show off" or "hide off")
+    if f.sortTxt then
+        f.sortTxt:SetText("sort:" .. (C.db.ui.watchlistSort or "manual"))
+    end
 
     local visible = Con.GetVisibleWatchlist()
     local selectedID = E.GetDisplayItemID()

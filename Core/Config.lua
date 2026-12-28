@@ -255,6 +255,7 @@ function C.AddItem(itemInput, opts, silent)
         minQty = tonumber(opts.minQty) or C.db.defaults.minQty,
         maxBuyQty = tonumber(opts.maxBuyQty) or C.db.defaults.maxBuyQty,
         tag = opts.tag or "",
+        group = U.Trim(tostring(opts.group or "")),
         lastExtFloor = extFloor or 0,
         postFloorPct = tonumber(opts.postFloorPct) or 100,
     }
@@ -856,6 +857,174 @@ function C.ExportLeaderboardCSV()
         }, ",")
     end
     return table.concat(lines, "\n")
+end
+
+-- ============================================================================
+-- Watchlist Groups, Sorting & Import/Export (Sweep + Auctionator formats)
+-- ============================================================================
+
+function C.GetGroups()
+    local map = {}
+    for _, e in ipairs((C.db and C.db.watchlist) or {}) do
+        local g = U.Trim(tostring(e.group or ""))
+        if g ~= "" then
+            local rec = map[g]
+            if not rec then
+                rec = { name = g, on = 0, total = 0 }
+                map[g] = rec
+            end
+            rec.total = rec.total + 1
+            if e.enabled then rec.on = rec.on + 1 end
+        end
+    end
+    local out = {}
+    for _, rec in pairs(map) do out[#out + 1] = rec end
+    table.sort(out, function(a, b) return a.name:lower() < b.name:lower() end)
+    return out
+end
+
+function C.SetGroupEnabled(groupName, enabled)
+    groupName = U.Trim(tostring(groupName or "")):lower()
+    if groupName == "" or not C.db then return 0 end
+    local changed = 0
+    for _, e in ipairs(C.db.watchlist) do
+        if U.Trim(tostring(e.group or "")):lower() == groupName then
+            e.enabled = enabled and true or false
+            changed = changed + 1
+        end
+    end
+    return changed
+end
+
+function C.GetSortedWatchlistCopy(visibleList, sortMode, itemStates, computeMaxFn)
+    local list = {}
+    for i, e in ipairs(visibleList or {}) do list[i] = e end
+    if not sortMode or sortMode == "manual" then
+        return list
+    end
+    table.sort(list, function(a, b)
+        if sortMode == "name" then
+            return (a.name or ""):lower() < (b.name or ""):lower()
+        elseif sortMode == "hit" then
+            local sa = itemStates and itemStates[a.itemID]
+            local sb = itemStates and itemStates[b.itemID]
+            local ta = (sa and sa.lastHitAt) or 0
+            local tb = (sb and sb.lastHitAt) or 0
+            if ta ~= tb then return ta > tb end
+            return (a.name or ""):lower() < (b.name or ""):lower()
+        elseif sortMode == "discount" then
+            local sa = itemStates and itemStates[a.itemID]
+            local sb = itemStates and itemStates[b.itemID]
+            local ma = computeMaxFn and computeMaxFn(a, sa) or 0
+            local mb = computeMaxFn and computeMaxFn(b, sb) or 0
+            local da = (sa and sa.lastLow and sa.lastLow > 0 and ma > 0) and ((sa.lastLow - ma) / ma) or 999
+            local db = (sb and sb.lastLow and sb.lastLow > 0 and mb > 0) and ((sb.lastLow - mb) / mb) or 999
+            if da ~= db then return da < db end
+            return (a.name or ""):lower() < (b.name or ""):lower()
+        end
+        return false
+    end)
+    return list
+end
+
+local function CleanPipe(s)
+    return (tostring(s or ""):gsub("[|\n\r]", " "))
+end
+
+function C.ExportWatchlist()
+    local lines = { "SWEEP1" }
+    for _, e in ipairs((C.db and C.db.watchlist) or {}) do
+        lines[#lines + 1] = table.concat({
+            tostring(e.itemID),
+            CleanPipe(e.name),
+            e.enabled and "1" or "0",
+            tostring(e.maxPct or C.db.defaults.maxPct),
+            tostring(e.manualFloor or 0),
+            tostring(e.maxPriceOverride or 0),
+            tostring(e.targetQty or C.db.defaults.targetQty),
+            tostring(e.minQty or C.db.defaults.minQty),
+            tostring(e.maxBuyQty or C.db.defaults.maxBuyQty),
+            CleanPipe(e.tag),
+            tostring(e.postFloorPct or 100),
+            CleanPipe(e.group),
+        }, "|")
+    end
+    return table.concat(lines, "\n")
+end
+
+function C.ImportWatchlist(rawStr)
+    if not C.db then C.Init() end
+    rawStr = U.Trim(tostring(rawStr or ""))
+    if rawStr == "" then return 0, 0 end
+
+    local added, skipped = 0, 0
+
+    -- Auctionator shopping list import: ListName^"Item 1";;...^"Item 2";;...
+    if rawStr:find("%^") and not rawStr:match("^SWEEP1") then
+        local first = true
+        for part in rawStr:gmatch("[^%^]+") do
+            if first then
+                first = false -- skip list name
+            else
+                local term = part:match("^\"([^\"]+)\"") or part:match("^([^;]+)")
+                term = U.Trim(term or "")
+                if term ~= "" then
+                    local _, status = C.AddItem(term, {}, true)
+                    if status == "added" then added = added + 1 else skipped = skipped + 1 end
+                end
+            end
+        end
+        return added, skipped
+    end
+
+    -- Sweep1 pipe-delimited format OR plain newline/comma-separated items
+    for line in rawStr:gmatch("[^\r\n]+") do
+        local t = U.Trim(line)
+        if t ~= "" and t ~= "SWEEP1" then
+            if t:find("|", 1, true) then
+                local f = {}
+                local pos = 1
+                while true do
+                    local sep = t:find("|", pos, true)
+                    if not sep then
+                        f[#f + 1] = t:sub(pos)
+                        break
+                    end
+                    f[#f + 1] = t:sub(pos, sep - 1)
+                    pos = sep + 1
+                end
+                local id = tonumber(f[1])
+                if id and id > 0 then
+                    local _, status = C.AddItem(id, {
+                        name = (f[2] and f[2] ~= "") and f[2] or nil,
+                        enabled = (f[3] ~= "0"),
+                        maxPct = tonumber(f[4]),
+                        manualFloor = tonumber(f[5]),
+                        maxPriceOverride = tonumber(f[6]),
+                        targetQty = tonumber(f[7]),
+                        minQty = tonumber(f[8]),
+                        maxBuyQty = tonumber(f[9]),
+                        tag = f[10] or "",
+                        postFloorPct = tonumber(f[11]),
+                        group = f[12] or "",
+                    }, true)
+                    if status == "added" then added = added + 1 else skipped = skipped + 1 end
+                else
+                    skipped = skipped + 1
+                end
+            else
+                for token in t:gmatch("[^,]+") do
+                    local clean = U.Trim(token)
+                    if clean ~= "" then
+                        local _, status = C.AddItem(clean, {}, true)
+                        if status == "added" then added = added + 1 else skipped = skipped + 1 end
+                    end
+                end
+            end
+        end
+    end
+
+    return added, skipped
 end
 
 function C.GetPriceCandles(itemID, tf, maxCount)

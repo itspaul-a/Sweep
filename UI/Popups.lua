@@ -29,7 +29,7 @@ function P.ShowItemSettings(itemID, anchor)
 
     if not settingsFrame then
         local f = CreateFrame("Frame", "SweepItemSettingsFrame", UIParent, "BackdropTemplate")
-        f:SetSize(464, 226)
+        f:SetSize(464, 254)
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -68,6 +68,7 @@ function P.ShowItemSettings(itemID, anchor)
         f.maxBuyBox   = CreateField(f, 238, -95,  "Max sweep qty:", "200")
         f.tagBox      = CreateField(f, 238, -124, "Tag (e.g. bank):", "")
         f.postPctBox  = CreateField(f, 238, -153, "Post floor %:", "100")
+        f.groupBox    = CreateField(f, 16,  -182, "Group (profile):", "e.g. Herbs")
 
         local bDiv = T.CreateDivider(f, false, 1)
         bDiv:SetPoint("BOTTOMLEFT", 14, 46)
@@ -104,6 +105,7 @@ function P.ShowItemSettings(itemID, anchor)
             if mb and mb >= 1 then e.maxBuyQty = math.floor(mb) end
 
             e.tag = U.Trim(f.tagBox:GetText() or "")
+            e.group = U.Trim(f.groupBox:GetText() or "")
 
             local pp = tonumber(f.postPctBox:GetText())
             if pp and pp > 0 and pp <= 500 then e.postFloorPct = pp end
@@ -133,6 +135,7 @@ function P.ShowItemSettings(itemID, anchor)
     settingsFrame.minQtyBox:SetText(tostring(entry.minQty or C.db.defaults.minQty))
     settingsFrame.maxBuyBox:SetText(tostring(entry.maxBuyQty or C.db.defaults.maxBuyQty))
     settingsFrame.tagBox:SetText(entry.tag or "")
+    settingsFrame.groupBox:SetText(entry.group or "")
     settingsFrame.postPctBox:SetText(tostring(entry.postFloorPct or 100))
 
     settingsFrame:ClearAllPoints()
@@ -2839,6 +2842,212 @@ function P.CloseAllPopouts()
         end
     end
     SaveCurrentPopouts()
+end
+
+-- ============================================================================
+-- Right-click quick actions menu for Watchlist rows
+-- ============================================================================
+
+local wlMenu
+function P.ShowWatchlistMenu(entry, anchor)
+    if not entry then return end
+    if not wlMenu then
+        local m = CreateFrame("Frame", "SweepWatchlistMenu", UIParent, "BackdropTemplate")
+        m:SetSize(134, 122)
+        m:SetFrameStrata("FULLSCREEN_DIALOG")
+        m:SetClampedToScreen(true)
+        T.ApplyOuterFrame(m)
+        m.buttons = {}
+
+        local items = {
+            { label = "Settings...",   fn = function() P.ShowItemSettings(m.itemID, anchor) end },
+            { label = "Open Chart",    fn = function() P.ShowLedgerTab(anchor, "chart"); if ledgerFrame then ledgerFrame.chartItemID = m.itemID; P.RefreshLedger() end end },
+            { label = "Pop Out Chart", fn = function() P.PopOutChart(m.itemID, "15M", anchor) end },
+            { label = "Toggle On/Off", fn = function() local e = C.GetItemEntry(m.itemID); if e then e.enabled = not e.enabled; E.Notify() end end },
+            { label = "Remove",        style = "red", fn = function() if m.itemID then C.RemoveItem(m.itemID); E.Notify() end end },
+        }
+        for i, it in ipairs(items) do
+            local b = T.CreateButton(m, it.label, 114, 20, it.style or "default")
+            b:SetPoint("TOPLEFT", 10, -10 - (i - 1) * 21)
+            b:SetScript("OnClick", function()
+                m:Hide()
+                it.fn()
+            end)
+            m.buttons[i] = b
+        end
+
+        m:SetScript("OnUpdate", function(self, dt)
+            self._hideTimer = (self._hideTimer or 0) + dt
+            if not self:IsMouseOver() and self._hideTimer > 2.5 then
+                self:Hide()
+            elseif self:IsMouseOver() then
+                self._hideTimer = 0
+            end
+        end)
+        m:Hide()
+        wlMenu = m
+    end
+
+    wlMenu.itemID = entry.itemID
+    wlMenu._hideTimer = 0
+    wlMenu.buttons[4].label:SetText(entry.enabled and "Pause Item" or "Enable Item")
+    local x, y = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale() or 1
+    wlMenu:ClearAllPoints()
+    wlMenu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 2, y / scale + 2)
+    wlMenu:Show()
+    wlMenu:Raise()
+end
+
+-- ============================================================================
+-- Tools Popup (Safety Caps, Adaptive Scan, Groups, Scale, Watchlist I/O)
+-- ============================================================================
+
+local toolsFrame
+function P.ToggleTools(anchor)
+    if toolsFrame and toolsFrame:IsShown() then
+        toolsFrame:Hide()
+        return
+    end
+    if not toolsFrame then
+        local f = CreateFrame("Frame", "SweepToolsFrame", UIParent, "BackdropTemplate")
+        f:SetSize(440, 304)
+        f:SetFrameStrata("DIALOG")
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+        f:SetClampedToScreen(true)
+        T.ApplyOuterFrame(f)
+
+        local title = T.CreateText(f, 13, { 1.00, 0.84, 0.36, 1 }, "LEFT", "MIDDLE")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetText("SWEEP TOOLS & SAFETY")
+
+        local closeBtn = T.CreateButton(f, "X", 22, 20, "default")
+        closeBtn:SetPoint("TOPRIGHT", -12, -12)
+        closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+        local div = T.CreateDivider(f, false, 1)
+        div:SetPoint("TOPLEFT", 14, -38)
+        div:SetPoint("TOPRIGHT", -14, -38)
+
+        f.reserveBox = CreateField(f, 16, -50, "Gold Reserve:", "0g")
+        f.capBox     = CreateField(f, 16, -78, "Session Cap:", "0g")
+        f.driftBox   = CreateField(f, 16, -106, "Floor Drift %:", "25")
+        f.scaleBox   = CreateField(f, 16, -134, "UI Scale:", "1.0")
+
+        local adaptCB = T.CreateCheckbox(f, 14)
+        adaptCB:SetPoint("TOPLEFT", 242, -53)
+        local adaptLbl = T.CreateText(f, 10, { 0.86, 0.78, 0.62, 1 }, "LEFT", "MIDDLE")
+        adaptLbl:SetPoint("LEFT", adaptCB, "RIGHT", 6, 0)
+        adaptLbl:SetText("Adaptive Priority Scan")
+        f.adaptCB = adaptCB
+
+        local saveBtn = T.CreateButton(f, "Apply Settings", 168, 22, "green")
+        saveBtn:SetPoint("TOPLEFT", 242, -84)
+        saveBtn:SetScript("OnClick", function()
+            local r = U.ParseMoneyInput(f.reserveBox:GetText())
+            C.db.defaults.goldReserve = (r and r >= 0) and r or 0
+            local cap = U.ParseMoneyInput(f.capBox:GetText())
+            C.db.defaults.sessionSpendCap = (cap and cap >= 0) and cap or 0
+            local dr = tonumber(f.driftBox:GetText())
+            if dr and dr >= 5 and dr <= 200 then C.db.defaults.floorDriftPct = dr end
+            local sc = tonumber(f.scaleBox:GetText())
+            if sc and sc >= 0.7 and sc <= 1.4 then
+                C.db.ui.scale = sc
+                if SweepConsoleFrame then SweepConsoleFrame:SetScale(sc) end
+            end
+            C.db.defaults.adaptiveScan = adaptCB:GetChecked() and true or false
+            U.Print("Tools settings applied.")
+            E.Notify()
+        end)
+
+        local exportWL = T.CreateButton(f, "Export Watchlist", 168, 22, "gold")
+        exportWL:SetPoint("TOPLEFT", 242, -112)
+        exportWL:SetScript("OnClick", function()
+            P.ShowTextModal("Export Watchlist", C.ExportWatchlist(), f)
+        end)
+
+        local importWL = T.CreateButton(f, "Import List", 168, 22, "default")
+        importWL:SetPoint("TOPLEFT", 242, -140)
+        importWL:SetScript("OnClick", function()
+            P.ShowTextModal("Import Watchlist / Auctionator", "", f, "Import", function(txt)
+                local a, sk = C.ImportWatchlist(txt)
+                U.Print(string.format("Imported %d item%s (%d skipped).", a, a == 1 and "" or "s", sk))
+                E.Notify()
+            end)
+        end)
+
+        local gDiv = T.CreateDivider(f, false, 1)
+        gDiv:SetPoint("TOPLEFT", 14, -172)
+        gDiv:SetPoint("TOPRIGHT", -14, -172)
+
+        local gHdr = T.CreateText(f, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
+        gHdr:SetPoint("TOPLEFT", 16, -180)
+        gHdr:SetText("WATCHLIST GROUPS (click to toggle group)")
+
+        f.groupBtns = {}
+        for i = 1, 8 do
+            local col = (i - 1) % 2
+            local row = math.floor((i - 1) / 2)
+            local gb = T.CreateToggleButton(f, "", 198, 22)
+            gb:SetPoint("TOPLEFT", 16 + col * 206, -198 - row * 25)
+            gb:SetScript("OnClick", function()
+                if gb._group then
+                    C.SetGroupEnabled(gb._group, not gb._turnOff)
+                    E.Notify()
+                    P.RefreshTools()
+                end
+            end)
+            gb:Hide()
+            f.groupBtns[i] = gb
+        end
+
+        f.groupEmpty = T.CreateText(f, 9, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
+        f.groupEmpty:SetPoint("TOPLEFT", 16, -206)
+        f.groupEmpty:SetText("No groups yet. Right-click an item > Settings to set a Group.")
+
+        toolsFrame = f
+    end
+
+    toolsFrame:ClearAllPoints()
+    if anchor then
+        toolsFrame:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+    else
+        toolsFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    end
+    toolsFrame:Show()
+    toolsFrame:Raise()
+    P.RefreshTools()
+end
+
+function P.RefreshTools()
+    if not toolsFrame or not toolsFrame:IsShown() or not C.db then return end
+    local f = toolsFrame
+    f.reserveBox:SetText((C.db.defaults.goldReserve or 0) > 0 and U.FormatMoneyShort(C.db.defaults.goldReserve) or "0")
+    f.capBox:SetText((C.db.defaults.sessionSpendCap or 0) > 0 and U.FormatMoneyShort(C.db.defaults.sessionSpendCap) or "0")
+    f.driftBox:SetText(tostring(C.db.defaults.floorDriftPct or 25))
+    f.scaleBox:SetText(string.format("%.2f", C.db.ui.scale or 1.0))
+    f.adaptCB:SetChecked(C.db.defaults.adaptiveScan ~= false)
+
+    local groups = C.GetGroups()
+    f.groupEmpty:SetShown(#groups == 0)
+    for i = 1, 8 do
+        local gb = f.groupBtns[i]
+        local g = groups[i]
+        if g then
+            gb._group = g.name
+            gb._turnOff = (g.on > 0)
+            gb.label:SetText(string.format("%s (%d/%d)", g.name, g.on, g.total))
+            gb:SetActive(g.on > 0)
+            gb:Show()
+        else
+            gb._group = nil
+            gb:Hide()
+        end
+    end
 end
 
 function P.RefreshLedger()
