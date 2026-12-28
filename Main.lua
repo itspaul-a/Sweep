@@ -268,7 +268,32 @@ SlashCmdList["SWEEP"] = function(msg)
             E.SetMuteOtherAudio(false)
         end
         U.Print("Mute other audio at AH: " .. (on and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
+    elseif cmd == "roi" then
+        local v = tonumber(rest)
+        if v and v >= 1 and v <= 200 then
+            C.db.defaults.targetMinROI = math.floor(v + 0.5)
+            U.Print("Suggest target min ROI set to " .. C.db.defaults.targetMinROI .. "%")
+        else
+            U.Print("Suggest target min ROI: " .. tostring(C.db.defaults.targetMinROI or 20) .. "%")
+        end
+    elseif cmd == "suggest" then
+        local shown = 0
+        for _, e in ipairs(C.db.watchlist or {}) do
+            if e.enabled then
+                local sug = C.ComputeSuggestedMaxPct(e, E.GetItemState(e.itemID))
+                if sug then
+                    shown = shown + 1
+                    U.Print(string.format("%s: cur %d%% -> %ssug %d%%%s (%s) · %s net ROI · %s [%s]",
+                        e.name, e.maxPct or 75, U.Colors.gold, sug.suggestedPct, U.Colors.endc,
+                        U.FormatMoneyShort(sug.suggestedMax), U.FormatPct(sug.estROI, true),
+                        sug.reason, sug.confidence))
+                end
+            end
+        end
+        if shown == 0 then
+            U.Print("No suggestions ready yet — set Floors or scan at the AH first.")
+        end
     else
-        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|group <name> <on|off>|sound|mute|release|reset|autoshow]")
+        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|roi <pct>|suggest|group <name> <on|off>|sound|mute|release|reset|autoshow]")
     end
 end

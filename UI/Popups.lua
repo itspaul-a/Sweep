@@ -29,7 +29,7 @@ function P.ShowItemSettings(itemID, anchor)
 
     if not settingsFrame then
         local f = CreateFrame("Frame", "SweepItemSettingsFrame", UIParent, "BackdropTemplate")
-        f:SetSize(464, 254)
+        f:SetSize(464, 294)
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -69,6 +69,28 @@ function P.ShowItemSettings(itemID, anchor)
         f.tagBox      = CreateField(f, 238, -124, "Tag (e.g. bank):", "")
         f.postPctBox  = CreateField(f, 238, -153, "Post floor %:", "100")
         f.groupBox    = CreateField(f, 16,  -182, "Group (profile):", "e.g. Herbs")
+
+        -- Suggest Mode strip (read-only recommendation + one-click Apply)
+        local sugBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        sugBox:SetPoint("TOPLEFT", 16, -212)
+        sugBox:SetSize(432, 30)
+        T.ApplyBox(sugBox, { 0.085, 0.064, 0.042, 0.96 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+        local sugTxt = T.CreateText(sugBox, 9, { 0.88, 0.82, 0.68, 1 }, "LEFT", "MIDDLE")
+        sugTxt:SetPoint("LEFT", 8, 0)
+        sugTxt:SetWidth(346)
+        f.sugTxt = sugTxt
+
+        local sugApply = T.CreateButton(sugBox, "Apply", 64, 20, "gold")
+        sugApply:SetPoint("RIGHT", -6, 0)
+        sugApply:SetScript("OnClick", function()
+            if f._suggestedPct then
+                f.maxPctBox:SetText(tostring(f._suggestedPct))
+                f.maxFixedBox:SetText("")
+                U.Print(string.format("Applied suggested %d%% (click Save to confirm).", f._suggestedPct))
+            end
+        end)
+        f.sugApply = sugApply
 
         local bDiv = T.CreateDivider(f, false, 1)
         bDiv:SetPoint("BOTTOMLEFT", 14, 46)
@@ -137,6 +159,25 @@ function P.ShowItemSettings(itemID, anchor)
     settingsFrame.tagBox:SetText(entry.tag or "")
     settingsFrame.groupBox:SetText(entry.group or "")
     settingsFrame.postPctBox:SetText(tostring(entry.postFloorPct or 100))
+
+    local sug = C.ComputeSuggestedMaxPct(entry, E.GetItemState(itemID))
+    if sug then
+        settingsFrame._suggestedPct = sug.suggestedPct
+        local dCol = sug.deltaPct == 0 and U.Colors.hit or (sug.deltaPct > 0 and U.Colors.buy or U.Colors.near)
+        local dStr = sug.deltaPct == 0 and "match" or ((sug.deltaPct > 0 and "+" or "") .. sug.deltaPct .. "%")
+        settingsFrame.sugTxt:SetText(string.format(
+            "%sSuggest %d%%%s (%s) · %s · %s net ROI · ref %s · %s",
+            U.Colors.gold, sug.suggestedPct, U.Colors.endc,
+            U.FormatMoneyShort(sug.suggestedMax),
+            dCol .. dStr .. U.Colors.endc,
+            U.Colors.hit .. U.FormatPct(sug.estROI, true) .. U.Colors.endc,
+            sug.refSource, sug.confidence))
+        settingsFrame.sugApply:Enable()
+    else
+        settingsFrame._suggestedPct = nil
+        settingsFrame.sugTxt:SetText(U.Colors.textMute .. "Suggest: set a Floor or scan to gather 4H candle data." .. U.Colors.endc)
+        settingsFrame.sugApply:Disable()
+    end
 
     settingsFrame:ClearAllPoints()
     if anchor then
@@ -3209,6 +3250,7 @@ function P.ToggleTools(anchor)
         f.capBox     = CreateField(f, 16, -78, "Session Cap:", "0g")
         f.driftBox   = CreateField(f, 16, -106, "Floor Drift %:", "25")
         f.scaleBox   = CreateField(f, 16, -134, "UI Scale:", "1.0")
+        f.roiBox     = CreateField(f, 16, -162, "Target ROI %:", "20")
 
         local adaptCB = T.CreateCheckbox(f, 14)
         adaptCB:SetPoint("TOPLEFT", 242, -53)
@@ -3240,6 +3282,8 @@ function P.ToggleTools(anchor)
             C.db.defaults.sessionSpendCap = (cap and cap >= 0) and cap or 0
             local dr = tonumber(f.driftBox:GetText())
             if dr and dr >= 5 and dr <= 200 then C.db.defaults.floorDriftPct = dr end
+            local roi = tonumber(f.roiBox:GetText())
+            if roi and roi >= 1 and roi <= 200 then C.db.defaults.targetMinROI = math.floor(roi + 0.5) end
             local sc = tonumber(f.scaleBox:GetText())
             if sc and sc >= 0.7 and sc <= 1.4 then
                 C.db.ui.scale = sc
@@ -3324,6 +3368,7 @@ function P.RefreshTools()
     f.reserveBox:SetText((C.db.defaults.goldReserve or 0) > 0 and U.FormatMoneyShort(C.db.defaults.goldReserve) or "0")
     f.capBox:SetText((C.db.defaults.sessionSpendCap or 0) > 0 and U.FormatMoneyShort(C.db.defaults.sessionSpendCap) or "0")
     f.driftBox:SetText(tostring(C.db.defaults.floorDriftPct or 25))
+    f.roiBox:SetText(tostring(C.db.defaults.targetMinROI or 20))
     f.scaleBox:SetText(string.format("%.2f", C.db.ui.scale or 1.0))
     f.adaptCB:SetChecked(C.db.defaults.adaptiveScan ~= false)
     if f.buyPopCB then f.buyPopCB:SetChecked(C.db.ui.showBuyPopup ~= false) end

@@ -4,6 +4,23 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Suggest Mode (Conservative ROI-Driven `maxPct`)
+
+*Rollback tag created prior to this change: `v1.1.0-pre-suggest` (`a2559b5`).*
+
+### New Features
+- **ROI-driven `maxPct` recommendations (`Core/Config.lua`, `Core/Engine.lua`):**
+  - Calculates a conservative reference resale price using `min(Floor, 4H median)` (also capped by your actual `Avg Sell` when you've posted `>= 10` units below it), subtracts the 5% AH cut to find true break-even, and enforces your **Target Min ROI %** (`targetMinROI = 20%`).
+  - Once an item hits `suggestMinChecks` (`50` scans), applies bounded `±2%` nudges for 0-hit items (up to ROI/hard cap), easy fills, or high lost rates (`>= 60%`).
+  - Tracks per-item runtime `checkCount`, `buyCount`, and `lostCount` alongside `hitCount`.
+  - Never modifies your prices automatically — strictly recommend + one-click **Apply**.
+- **UI & Slash Commands (`UI/Popups.lua`, `Main.lua`):**
+  - Added a **`SUGGESTION`** strip with one-click **`Apply`** inside the Item Settings popup (fills `Max % of floor` and clears fixed override; you still click `Save` to confirm).
+  - Added **`Target ROI %`** input to **`TOOLS`**.
+  - Added **`/sweep roi <pct>`** and **`/sweep suggest`** (prints recommendations for all enabled watchlist items).
+
+---
+
 ## 2026-12-27 — Floating Fantasy Buy-Alert Popup
 
 ### New Features

@@ -45,6 +45,10 @@ local DEFAULT_DB = {
         sessionSpendCap = 0, -- max copper to spend per session (0 = unlimited)
         adaptiveScan = true, -- prioritize active/hot items and back off on 0-supply items
         floorDriftPct = 25,  -- warn when recent market drifts >X% from manual Floor
+        targetMinROI = 20,   -- desired net ROI % (after 5% AH cut) for Suggest mode
+        suggestMinPct = 40,  -- lower bound for suggested maxPct
+        suggestHardMaxPct = 85, -- upper safety cap for suggested maxPct
+        suggestMinChecks = 50,  -- scans required before hit-rate nudges
         postDuration = 2,    -- 1=12h, 2=24h, 3=48h
         postUndercut = 0,    -- copper undercut when posting
         soundOnHit = true,
@@ -330,6 +334,120 @@ function C.ComputeMaxPrice(entry, runtimeState)
     end
     local pct = (tonumber(entry.maxPct) or C.db.defaults.maxPct) / 100
     return math.floor(floor * pct + 0.5), floor, src
+end
+
+-- Conservative ROI-driven maxPct suggestion (never modifies entry automatically)
+function C.ComputeSuggestedMaxPct(entry, runtimeState)
+    if not entry or not C.db then return nil end
+    local d = C.db.defaults or {}
+    local targetMinROI = tonumber(d.targetMinROI) or 20
+    local minPct = tonumber(d.suggestMinPct) or 40
+    local hardMaxPct = tonumber(d.suggestHardMaxPct) or 85
+    local minChecks = tonumber(d.suggestMinChecks) or 50
+
+    local floor = C.ComputeFloor(entry, runtimeState)
+    local avgSell, soldQty = C.GetAvgSellPrice(entry.itemID)
+    local med4h = 0
+    if C.GetPriceCandles then
+        local series = C.GetPriceCandles(entry.itemID, "4H", 12)
+        if series and #series.candles >= 3 then
+            local closes = {}
+            for _, c in ipairs(series.candles) do
+                if c.c and c.c > 0 then closes[#closes + 1] = c.c end
+            end
+            if #closes >= 3 then
+                table.sort(closes)
+                med4h = closes[math.ceil(#closes / 2)]
+            end
+        end
+    end
+
+    local refPrice, refSource = 0, "none"
+    if floor > 0 and med4h > 0 then
+        if med4h < floor then
+            refPrice, refSource = med4h, "4H med"
+        else
+            refPrice, refSource = floor, "Floor"
+        end
+    elseif floor > 0 then
+        refPrice, refSource = floor, "Floor"
+    elseif med4h > 0 then
+        refPrice, refSource = med4h, "4H med"
+    elseif avgSell > 0 and soldQty >= 5 then
+        refPrice, refSource = avgSell, "Avg Sell"
+    end
+
+    -- Cap resale assumption by your actual posted average if you've sold >= 10 units below refPrice
+    if refPrice > 0 and avgSell > 0 and soldQty >= 10 and avgSell < refPrice then
+        refPrice, refSource = avgSell, "Avg Sell"
+    end
+
+    if refPrice <= 0 then
+        return nil
+    end
+
+    local breakeven = math.floor(refPrice * 0.95 + 0.5)
+    local roiRatio = math.max(0.01, targetMinROI / 100)
+    local roiMaxPrice = math.floor(breakeven / (1 + roiRatio) + 0.5)
+    local baseDenom = (floor > 0) and floor or refPrice
+    local roiCeilingPct = math.floor((roiMaxPrice / baseDenom) * 100 + 0.5)
+    local capPct = math.min(roiCeilingPct, hardMaxPct)
+
+    local curPct = math.floor((tonumber(entry.maxPct) or d.maxPct or 75) + 0.5)
+    local checks = (runtimeState and runtimeState.checkCount) or 0
+    local hits = (runtimeState and runtimeState.hitCount) or 0
+    local buys = (runtimeState and runtimeState.buyCount) or 0
+    local losts = (runtimeState and runtimeState.lostCount) or 0
+    local hitRate = checks > 0 and (hits / checks) or 0
+    local outcomes = buys + losts
+    local lostRatio = outcomes > 0 and (losts / outcomes) or 0
+
+    local targetPct = capPct
+    local reason = string.format("%d%% ROI target", targetMinROI)
+
+    if checks >= minChecks then
+        if hits == 0 then
+            targetPct = math.min(capPct, curPct + 2)
+            if targetPct > curPct then
+                reason = "0 hits — nudge +2%"
+            else
+                reason = string.format("0 hits (at %d%% ROI cap)", targetMinROI)
+            end
+        elseif lostRatio >= 0.60 and outcomes >= 3 then
+            targetPct = math.max(minPct, curPct - 2)
+            reason = "high lost rate — tighten -2%"
+        elseif hitRate >= 0.15 and lostRatio <= 0.20 and buys >= 2 then
+            targetPct = math.max(minPct, curPct - 2)
+            reason = "easy fills — tighten -2%"
+        end
+    end
+
+    -- Safety clamp: never recommend above break-even/ROI ceiling
+    local suggestedPct
+    if capPct < minPct then
+        suggestedPct = math.max(10, capPct)
+    else
+        suggestedPct = math.max(minPct, math.min(capPct, targetPct))
+    end
+
+    local suggestedMax = math.floor(baseDenom * (suggestedPct / 100) + 0.5)
+    local estROI = suggestedMax > 0 and ((breakeven - suggestedMax) / suggestedMax) or 0
+    local conf = (checks >= 150 and med4h > 0) and "high"
+        or ((checks >= minChecks or med4h > 0) and "med" or "low")
+
+    return {
+        suggestedPct = suggestedPct,
+        suggestedMax = suggestedMax,
+        refPrice = refPrice,
+        refSource = refSource,
+        breakeven = breakeven,
+        roiCeilingPct = roiCeilingPct,
+        estROI = estROI,
+        reason = reason,
+        deltaPct = suggestedPct - curPct,
+        confidence = conf,
+        checks = checks,
+    }
 end
 
 function C.RecordLedger(record)

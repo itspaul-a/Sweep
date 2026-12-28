@@ -113,6 +113,9 @@ function E.GetItemState(itemID)
             emptyStreak = 0,
             skipCycles = 0,
             hitCount = 0,
+            checkCount = 0,
+            buyCount = 0,
+            lostCount = 0,
             history = {},       -- array of { kind = "none"|"hit"|"near"|"close", cap = bool, height = 0..1 }
         }
         E.itemStates[itemID] = st
@@ -741,6 +744,7 @@ function E.ProcessSearchResults(itemID, results)
     local eval = E.EvaluateCommodityResults(entry, results, maxPrice)
 
     E.session.checks = E.session.checks + 1
+    st.checkCount = (st.checkCount or 0) + 1
     C.RecordHourlyCheck()
     st.lastCheckAt = now
     st.lastLow = eval.lowestPrice
@@ -945,6 +949,7 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
             reason = "price jumped to " .. U.FormatMoneyShort(badUnit)
         end
         E.session.losts = E.session.losts + 1
+        st.lostCount = (st.lostCount or 0) + 1
         st.lastLostAt = now
         st.lastStatus = "LOST"
         st.lastStatusAt = now
@@ -973,6 +978,7 @@ function E.OnCommodityPriceUnavailable()
         pcall(C_AuctionHouse.CancelCommoditiesPurchase)
     end
     E.session.losts = E.session.losts + 1
+    st.lostCount = (st.lostCount or 0) + 1
     st.lastLostAt = now
     st.lastStatus = "LOST"
     st.lastStatusAt = now
@@ -1027,6 +1033,7 @@ function E.OnCommodityPurchaseSucceeded()
     C.RecordHourlyBuy(p.qty, paid, profit)
 
     st.lastBuyAt = now
+    st.buyCount = (st.buyCount or 0) + 1
     st.lastStatus = "BUY"
     st.lastStatusAt = now
     MarkLastBarCap(st, "buy")
@@ -1076,6 +1083,7 @@ function E.OnCommodityPurchaseFailed()
     local p = E.pending
     local st = E.GetItemState(p.itemID)
     E.session.losts = E.session.losts + 1
+    st.lostCount = (st.lostCount or 0) + 1
     st.lastLostAt = now
     st.lastStatus = "LOST"
     st.lastStatusAt = now
