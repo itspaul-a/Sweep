@@ -2845,6 +2845,278 @@ function P.CloseAllPopouts()
 end
 
 -- ============================================================================
+-- Floating Fantasy Buy-Alert Popup (unmistakable 2-tap snipe prompt)
+-- ============================================================================
+
+local buyPopup
+local function BuildBuyPopup()
+    if buyPopup then return buyPopup end
+
+    local f = CreateFrame("Frame", "SweepBuyPopup", UIParent, "BackdropTemplate")
+    f:SetSize(376, 128)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        if C.db and C.db.ui then
+            local pt, _, relPt, x, y = self:GetPoint(1)
+            C.db.ui.buyPopupPoint = pt
+            C.db.ui.buyPopupRelPoint = relPt
+            C.db.ui.buyPopupX = x
+            C.db.ui.buyPopupY = y
+        end
+    end)
+    T.ApplyOuterFrame(f)
+
+    if C.db and C.db.ui then
+        f:ClearAllPoints()
+        f:SetPoint(
+            C.db.ui.buyPopupPoint or "CENTER",
+            UIParent,
+            C.db.ui.buyPopupRelPoint or "CENTER",
+            C.db.ui.buyPopupX or 0,
+            C.db.ui.buyPopupY or 160
+        )
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
+    end
+
+    -- Pulsing outer arcane/gold glow rim
+    local pulseRim = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    pulseRim:SetPoint("TOPLEFT", -3, 3)
+    pulseRim:SetPoint("BOTTOMRIGHT", 3, -3)
+    pulseRim:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
+    pulseRim:SetBackdrop({
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+    })
+    pulseRim:SetBackdropBorderColor(1.00, 0.84, 0.28, 0.85)
+    f.pulseRim = pulseRim
+
+    -- Item icon crest
+    local iconSlot, iconTex = T.CreateIconSlot(f, 40)
+    iconSlot:SetPoint("TOPLEFT", 14, -14)
+    iconTex:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    f.icon = iconTex
+
+    -- Step heading ("STRIKE NOW — TAP 1 OF 2" / "BUY NOW — TAP 2 OF 2")
+    local stepHdr = T.CreateText(f, 10, { 1.00, 0.84, 0.36, 1 }, "LEFT", "MIDDLE")
+    stepHdr:SetPoint("TOPLEFT", iconSlot, "TOPRIGHT", 10, 0)
+    stepHdr:SetWidth(232)
+    f.stepHdr = stepHdr
+
+    -- 2-step rune gem indicators (top-right)
+    local gem2 = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    gem2:SetSize(16, 16)
+    gem2:SetPoint("TOPRIGHT", -14, -13)
+    T.ApplyBox(gem2, { 0.08, 0.06, 0.04, 0.95 }, { 0.48, 0.38, 0.22, 0.90 }, T.ROW_BACKDROP)
+    gem2.lbl = T.CreateText(gem2, 8, { 0.60, 0.52, 0.40, 1 }, "CENTER", "MIDDLE")
+    gem2.lbl:SetAllPoints()
+    gem2.lbl:SetText("2")
+    f.gem2 = gem2
+
+    local gem1 = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    gem1:SetSize(16, 16)
+    gem1:SetPoint("RIGHT", gem2, "LEFT", -4, 0)
+    T.ApplyBox(gem1, { 0.08, 0.06, 0.04, 0.95 }, { 0.48, 0.38, 0.22, 0.90 }, T.ROW_BACKDROP)
+    gem1.lbl = T.CreateText(gem1, 8, { 0.60, 0.52, 0.40, 1 }, "CENTER", "MIDDLE")
+    gem1.lbl:SetAllPoints()
+    gem1.lbl:SetText("1")
+    f.gem1 = gem1
+
+    -- Main deal line ("14 x Rugged Leather — 88s62c")
+    local dealText = T.CreateText(f, 13, { 1.00, 0.95, 0.82, 1 }, "LEFT", "MIDDLE")
+    dealText:SetPoint("TOPLEFT", stepHdr, "BOTTOMLEFT", 0, -2)
+    dealText:SetWidth(298)
+    f.dealText = dealText
+
+    -- Profit / price details line
+    local subText = T.CreateText(f, 9, { 0.84, 0.78, 0.64, 1 }, "LEFT", "MIDDLE")
+    subText:SetPoint("TOPLEFT", dealText, "BOTTOMLEFT", 0, -2)
+    subText:SetWidth(298)
+    f.subText = subText
+
+    -- Big unmistakable action button
+    local actBtn = T.CreateButton(f, "GET PRICE", 252, 32, "gold")
+    actBtn:SetPoint("BOTTOMLEFT", 14, 19)
+    actBtn.label:SetFont(T.FONT, 12, "")
+    actBtn:SetScript("OnClick", function() E.ActionClick() end)
+    f.actBtn = actBtn
+
+    -- Release / Cancel button
+    local cxlBtn = T.CreateButton(f, "Cancel", 90, 32, "red")
+    cxlBtn:SetPoint("LEFT", actBtn, "RIGHT", 6, 0)
+    cxlBtn.label:SetFont(T.FONT, 10, "")
+    cxlBtn:SetScript("OnClick", function() E.Release() end)
+    f.cxlBtn = cxlBtn
+
+    -- Timeout countdown bar along bottom inside frame
+    local barBg = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+    barBg:SetTexture("Interface\\Buttons\\WHITE8X8")
+    barBg:SetVertexColor(0.06, 0.04, 0.02, 0.90)
+    barBg:SetPoint("BOTTOMLEFT", 14, 9)
+    barBg:SetSize(348, 5)
+
+    local barFill = f:CreateTexture(nil, "ARTWORK")
+    barFill:SetTexture("Interface\\Buttons\\WHITE8X8")
+    barFill:SetVertexColor(1.00, 0.82, 0.28, 0.95)
+    barFill:SetPoint("BOTTOMLEFT", barBg, "BOTTOMLEFT", 0, 0)
+    barFill:SetSize(348, 5)
+    f.barFill = barFill
+
+    f._pulseT = 0
+    f:SetScript("OnUpdate", function(self, dt)
+        self._pulseT = (self._pulseT or 0) + dt
+        local speed = (E.state == E.STATE_CONFIRM_READY) and 6.5 or 3.6
+        local alpha = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(self._pulseT * speed))
+        self.pulseRim:SetAlpha(alpha)
+
+        local dur = 0
+        if E.state == E.STATE_HIT_READY then
+            dur = (C.db and C.db.defaults and tonumber(C.db.defaults.hitTimeout)) or 20
+        elseif E.state == E.STATE_CONFIRM_READY then
+            dur = (C.db and C.db.defaults and tonumber(C.db.defaults.confirmTimeout)) or 20
+        elseif E.state == E.STATE_GETTING_PRICE then
+            dur = 6
+        elseif E.state == E.STATE_BUYING then
+            dur = 8
+        end
+        if dur > 0 then
+            local rem = math.max(0, 1 - ((U.Now() - (E.stateEnteredAt or U.Now())) / dur))
+            self.barFill:SetWidth(math.max(1, math.floor(348 * rem)))
+            self.barFill:Show()
+        else
+            self.barFill:Hide()
+        end
+    end)
+
+    f:Hide()
+    buyPopup = f
+    return f
+end
+
+function P.UpdateBuyPopup()
+    if not C.db or not C.db.ui or C.db.ui.showBuyPopup == false then
+        if buyPopup then buyPopup:Hide() end
+        return
+    end
+
+    local st = E.state
+    local p = E.pending
+    local show = (E.ahOpen and p and (
+        st == E.STATE_HIT_READY
+        or st == E.STATE_GETTING_PRICE
+        or st == E.STATE_CONFIRM_READY
+        or st == E.STATE_BUYING
+    ))
+
+    if not show then
+        if buyPopup then buyPopup:Hide() end
+        return
+    end
+
+    local f = BuildBuyPopup()
+    local entry = C.GetItemEntry(p.itemID)
+    local icon = (entry and entry.icon) or "Interface\\Icons\\INV_Misc_Coin_02"
+    f.icon:SetTexture(icon)
+
+    local key = U.GetKeybindLabel("SWEEP_ACTION")
+    local keyTag = key and ("  [" .. key .. "]") or ""
+
+    local estNet = 0
+    if (p.floor or 0) > 0 and (p.qty or 0) > 0 then
+        local totalCost = p.confirmedTotal or p.totalPrice or 0
+        estNet = math.floor(p.floor * p.qty * 0.95 + 0.5) - totalCost
+    end
+    local profitStr = ""
+    if (p.floor or 0) > 0 then
+        local pc = estNet >= 0 and U.Colors.hit or U.Colors.lost
+        profitStr = string.format("  ·  Est %s%s%s%s", pc, estNet >= 0 and "+" or "", U.FormatMoneyShort(estNet), U.Colors.endc)
+    end
+
+    if st == E.STATE_HIT_READY then
+        f.pulseRim:SetBackdropBorderColor(1.00, 0.80, 0.24, 0.95)
+        f.barFill:SetVertexColor(1.00, 0.80, 0.24, 0.95)
+        f.stepHdr:SetText(U.Colors.title .. "DEAL SPOTTED  —  TAP 1 OF 2" .. U.Colors.endc)
+        f.dealText:SetText(string.format("%d x %s", p.qty or 0, p.name or "Item"))
+        f.subText:SetText(string.format("From %s ea  ·  Max %s%s",
+            U.FormatMoneyShort(p.unitPrice or 0),
+            U.FormatMoneyShort(p.maxUnitPrice or 0),
+            profitStr))
+        T.ApplyBox(f.gem1, { 0.34, 0.24, 0.06, 0.98 }, U.Colors.borderGold, T.ROW_BACKDROP)
+        f.gem1.lbl:SetTextColor(1.00, 0.90, 0.48, 1)
+        T.ApplyBox(f.gem2, { 0.08, 0.06, 0.04, 0.95 }, { 0.44, 0.35, 0.20, 0.85 }, T.ROW_BACKDROP)
+        f.gem2.lbl:SetTextColor(0.56, 0.48, 0.36, 1)
+
+        f.actBtn.label:SetText("GET PRICE" .. keyTag)
+        f.actBtn:SetEnabled(true)
+        f.actBtn:SetStyle({ 0.38, 0.20, 0.06, 0.98 }, U.Colors.borderGold, { 0.50, 0.27, 0.08, 0.98 }, { 1.00, 0.92, 0.62, 1 })
+        f.cxlBtn.label:SetText("Skip")
+
+    elseif st == E.STATE_GETTING_PRICE then
+        f.pulseRim:SetBackdropBorderColor(0.86, 0.72, 0.38, 0.70)
+        f.barFill:SetVertexColor(0.86, 0.72, 0.38, 0.85)
+        f.stepHdr:SetText(U.Colors.textDim .. "VERIFYING PRICE..." .. U.Colors.endc)
+        f.dealText:SetText(string.format("%d x %s", p.qty or 0, p.name or "Item"))
+        f.subText:SetText("Checking live copper total with Auction House...")
+        T.ApplyBox(f.gem1, { 0.26, 0.20, 0.07, 0.95 }, U.Colors.borderGold, T.ROW_BACKDROP)
+        f.gem1.lbl:SetTextColor(1.00, 0.88, 0.48, 1)
+        T.ApplyBox(f.gem2, { 0.08, 0.06, 0.04, 0.95 }, { 0.44, 0.35, 0.20, 0.85 }, T.ROW_BACKDROP)
+        f.gem2.lbl:SetTextColor(0.56, 0.48, 0.36, 1)
+
+        f.actBtn.label:SetText("Getting Quote...")
+        f.actBtn:SetEnabled(false)
+        f.actBtn:SetStyle({ 0.16, 0.14, 0.12, 0.96 }, { 0.44, 0.38, 0.26, 1 }, { 0.16, 0.14, 0.12, 0.96 }, { 0.72, 0.66, 0.56, 1 })
+        f.cxlBtn.label:SetText("Cancel")
+
+    elseif st == E.STATE_CONFIRM_READY then
+        if p.priceIncreased then
+            f.pulseRim:SetBackdropBorderColor(0.98, 0.62, 0.16, 1.00)
+            f.barFill:SetVertexColor(0.98, 0.62, 0.16, 0.98)
+            f.stepHdr:SetText(U.Colors.close .. "PRICE ROSE [!]  —  TAP 2 OF 2" .. U.Colors.endc)
+        else
+            f.pulseRim:SetBackdropBorderColor(0.28, 0.92, 0.48, 1.00)
+            f.barFill:SetVertexColor(0.28, 0.92, 0.48, 0.98)
+            f.stepHdr:SetText(U.Colors.hit .. "QUOTE LOCKED  —  TAP 2 OF 2" .. U.Colors.endc)
+        end
+        local tot = p.confirmedTotal or p.totalPrice or 0
+        local unit = p.confirmedUnit or p.unitPrice or 0
+        f.dealText:SetText(string.format("%d x %s — %s", p.qty or 0, p.name or "Item", U.FormatMoneyShort(tot)))
+        f.subText:SetText(string.format("%s ea  ·  Max %s%s",
+            U.FormatMoneyShort(unit),
+            U.FormatMoneyShort(p.maxUnitPrice or 0),
+            profitStr))
+        T.ApplyBox(f.gem1, { 0.08, 0.32, 0.16, 0.98 }, { 0.40, 0.90, 0.50, 1 }, T.ROW_BACKDROP)
+        f.gem1.lbl:SetTextColor(0.88, 1.00, 0.88, 1)
+        T.ApplyBox(f.gem2, { 0.08, 0.32, 0.16, 0.98 }, { 0.40, 0.90, 0.50, 1 }, T.ROW_BACKDROP)
+        f.gem2.lbl:SetTextColor(0.88, 1.00, 0.88, 1)
+
+        f.actBtn.label:SetText("BUY NOW" .. keyTag)
+        f.actBtn:SetEnabled(true)
+        f.actBtn:SetStyle({ 0.08, 0.36, 0.17, 0.98 }, { 0.44, 0.92, 0.50, 1.00 }, { 0.12, 0.46, 0.22, 0.98 }, { 0.92, 1.00, 0.90, 1 })
+        f.cxlBtn.label:SetText("Cancel")
+
+    elseif st == E.STATE_BUYING then
+        f.pulseRim:SetBackdropBorderColor(0.36, 0.90, 0.82, 0.85)
+        f.barFill:SetVertexColor(0.36, 0.90, 0.82, 0.92)
+        f.stepHdr:SetText(U.Colors.buy .. "SEALING PURCHASE..." .. U.Colors.endc)
+        f.dealText:SetText(string.format("%d x %s", p.qty or 0, p.name or "Item"))
+        f.subText:SetText("Waiting for Auction House confirmation...")
+        f.actBtn.label:SetText("Buying...")
+        f.actBtn:SetEnabled(false)
+        f.actBtn:SetStyle({ 0.10, 0.26, 0.24, 0.96 }, { 0.38, 0.84, 0.78, 1 }, { 0.10, 0.26, 0.24, 0.96 }, { 0.78, 0.96, 0.92, 1 })
+        f.cxlBtn.label:SetText("Cancel")
+    end
+
+    f:Show()
+    f:Raise()
+end
+
+-- ============================================================================
 -- Right-click quick actions menu for Watchlist rows
 -- ============================================================================
 
@@ -2945,8 +3217,15 @@ function P.ToggleTools(anchor)
         adaptLbl:SetText("Adaptive Priority Scan")
         f.adaptCB = adaptCB
 
+        local buyPopCB = T.CreateCheckbox(f, 14)
+        buyPopCB:SetPoint("TOPLEFT", 242, -73)
+        local buyPopLbl = T.CreateText(f, 10, { 0.86, 0.78, 0.62, 1 }, "LEFT", "MIDDLE")
+        buyPopLbl:SetPoint("LEFT", buyPopCB, "RIGHT", 6, 0)
+        buyPopLbl:SetText("Buy Alert Popup")
+        f.buyPopCB = buyPopCB
+
         local saveBtn = T.CreateButton(f, "Apply Settings", 168, 22, "green")
-        saveBtn:SetPoint("TOPLEFT", 242, -84)
+        saveBtn:SetPoint("TOPLEFT", 242, -96)
         saveBtn:SetScript("OnClick", function()
             local r = U.ParseMoneyInput(f.reserveBox:GetText())
             C.db.defaults.goldReserve = (r and r >= 0) and r or 0
@@ -2960,18 +3239,20 @@ function P.ToggleTools(anchor)
                 if SweepConsoleFrame then SweepConsoleFrame:SetScale(sc) end
             end
             C.db.defaults.adaptiveScan = adaptCB:GetChecked() and true or false
+            C.db.ui.showBuyPopup = buyPopCB:GetChecked() and true or false
+            P.UpdateBuyPopup()
             U.Print("Tools settings applied.")
             E.Notify()
         end)
 
         local exportWL = T.CreateButton(f, "Export Watchlist", 168, 22, "gold")
-        exportWL:SetPoint("TOPLEFT", 242, -112)
+        exportWL:SetPoint("TOPLEFT", 242, -122)
         exportWL:SetScript("OnClick", function()
             P.ShowTextModal("Export Watchlist", C.ExportWatchlist(), f)
         end)
 
         local importWL = T.CreateButton(f, "Import List", 168, 22, "default")
-        importWL:SetPoint("TOPLEFT", 242, -140)
+        importWL:SetPoint("TOPLEFT", 242, -148)
         importWL:SetScript("OnClick", function()
             P.ShowTextModal("Import Watchlist / Auctionator", "", f, "Import", function(txt)
                 local a, sk = C.ImportWatchlist(txt)
@@ -3031,6 +3312,7 @@ function P.RefreshTools()
     f.driftBox:SetText(tostring(C.db.defaults.floorDriftPct or 25))
     f.scaleBox:SetText(string.format("%.2f", C.db.ui.scale or 1.0))
     f.adaptCB:SetChecked(C.db.defaults.adaptiveScan ~= false)
+    if f.buyPopCB then f.buyPopCB:SetChecked(C.db.ui.showBuyPopup ~= false) end
 
     local groups = C.GetGroups()
     f.groupEmpty:SetShown(#groups == 0)
@@ -3051,6 +3333,7 @@ function P.RefreshTools()
 end
 
 function P.RefreshLedger()
+    P.UpdateBuyPopup()
     P.RefreshPopouts()
     if not ledgerFrame or not ledgerFrame:IsShown() or not C.db then return end
     local f = ledgerFrame

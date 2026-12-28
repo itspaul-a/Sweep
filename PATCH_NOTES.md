@@ -4,6 +4,18 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Floating Fantasy Buy-Alert Popup
+
+### New Features
+- **Floating Buy-Alert Popup (`SweepBuyPopup` in `UI/Popups.lua`, `Core/Config.lua`):**
+  - Automatically pops up in a draggable Warcraft gold-framed banner during the 2-tap snipe loop so you never miss when to buy.
+  - **Tap 1 (`DEAL SPOTTED — TAP 1 OF 2`):** Pulsing burnished gold glow, gem `[1]` lit gold, deal qty/price/est. net profit, clickable **`GET PRICE [KEY]`** button, and **`Skip`** button.
+  - **Tap 2 (`QUOTE LOCKED — TAP 2 OF 2`):** Faster pulsing emerald enchant glow (shifts amber with **`PRICE ROSE [!]`** if quote rose above scan total), both gems `[1][2]` lit emerald, confirmed total, clickable **`BUY NOW [KEY]`** button, and **`Cancel`** button.
+  - Stays smoothly visible during `Verifying Price...` and `Sealing Purchase...`, with a draining countdown bar along the bottom tied to `hitTimeout` / `confirmTimeout`.
+  - Saves dragged position in `SweepDB.ui` and can be toggled on/off via **`Buy Alert Popup`** in **`TOOLS`**.
+
+---
+
 ## 2026-12-27 — Full Feature Upgrade Pack (5 Commits)
 
 ### Step 1: Safety Caps, Adaptive Scanning & Floor Drift (`9820d9f`)
