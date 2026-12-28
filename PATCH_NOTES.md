@@ -13,6 +13,7 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
   - **Tap 2 (`QUOTE LOCKED — TAP 2 OF 2`):** Faster pulsing emerald enchant glow (shifts amber with **`PRICE ROSE [!]`** if quote rose above scan total), both gems `[1][2]` lit emerald, confirmed total, clickable **`BUY NOW [KEY]`** button, and **`Cancel`** button.
   - Stays smoothly visible during `Verifying Price...` and `Sealing Purchase...`, with a draining countdown bar along the bottom tied to `hitTimeout` / `confirmTimeout`.
   - Saves dragged position in `SweepDB.ui` and can be toggled on/off via **`Buy Alert Popup`** in **`TOOLS`**.
+- **Alert ding sounds (`Core/Engine.lua`, `Main.lua`):** Plays crisp Warcraft dings on the `"Master"` channel — `READY_CHECK` (`8960`) when the popup appears (`Tap 1`), `TELL_MESSAGE` (`3081`) when the quote locks (`Tap 2`), and `LOOT_WINDOW_COIN_SOUND` (`120`) on purchase. Toggle anytime with `/sweep sound`.
 
 ---
 

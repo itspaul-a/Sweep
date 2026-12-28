@@ -178,10 +178,13 @@ end
 
 local function PlayFeedbackSound(kind)
     if not C.db or not PlaySound then return end
+    local sk = SOUNDKIT
     if kind == "hit" and C.db.defaults.soundOnHit then
-        pcall(PlaySound, 8959) -- RAID_WARNING / ping-like fallback
+        pcall(PlaySound, (sk and sk.READY_CHECK) or 8960, "Master")
+    elseif kind == "ready" and C.db.defaults.soundOnHit then
+        pcall(PlaySound, (sk and sk.TELL_MESSAGE) or 3081, "Master")
     elseif kind == "buy" and C.db.defaults.soundOnBuy then
-        pcall(PlaySound, 120) -- LOOTWINDOWCOINSOUND
+        pcall(PlaySound, (sk and sk.LOOT_WINDOW_COIN_SOUND) or 120, "Master")
     end
 end
 
@@ -852,6 +855,7 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
         SetState(E.STATE_CONFIRM_READY,
             string.format("CONFIRM %d x %s — %s (%s ea)%s",
                 p.qty, p.name, U.FormatMoneyShort(effectiveTotal), U.FormatMoneyShort(effectiveUnit), deltaWarn))
+        PlayFeedbackSound("ready")
     else
         -- Price moved above max, invalid quote, or we can't afford it: cancel immediately
         if C_AuctionHouse and C_AuctionHouse.CancelCommoditiesPurchase then

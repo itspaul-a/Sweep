@@ -248,6 +248,11 @@ SlashCmdList["SWEEP"] = function(msg)
     elseif cmd == "autoshow" then
         C.db.ui.autoShowWithAH = not C.db.ui.autoShowWithAH
         U.Print("Auto-show with AH: " .. (C.db.ui.autoShowWithAH and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
+    elseif cmd == "sound" then
+        local on = not C.db.defaults.soundOnHit
+        C.db.defaults.soundOnHit = on
+        C.db.defaults.soundOnBuy = on
+        U.Print("Alert sounds: " .. (on and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
     else
         U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|group <name> <on|off>|release|reset|autoshow]")
     end
