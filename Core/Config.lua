@@ -387,26 +387,35 @@ function C.ComputeSuggestedMaxPct(entry, runtimeState)
         return nil
     end
 
-    local breakeven = math.floor(refPrice * 0.95 + 0.5)
+    local breakeven = math.floor(refPrice * 0.95)
     local roiRatio = math.max(0.01, targetMinROI / 100)
-    local roiMaxPrice = math.floor(breakeven / (1 + roiRatio) + 0.5)
+    local roiMaxPrice = math.floor(breakeven / (1 + roiRatio))
     local baseDenom = (floor > 0) and floor or refPrice
-    local roiCeilingPct = math.floor((roiMaxPrice / baseDenom) * 100 + 0.5)
+    local roiCeilingPct = math.floor((roiMaxPrice / baseDenom) * 100)
     local capPct = math.min(roiCeilingPct, hardMaxPct)
 
     local curPct = math.floor((tonumber(entry.maxPct) or d.maxPct or 75) + 0.5)
-    local checks = (runtimeState and runtimeState.checkCount) or 0
-    local hits = (runtimeState and runtimeState.hitCount) or 0
-    local buys = (runtimeState and runtimeState.buyCount) or 0
-    local losts = (runtimeState and runtimeState.lostCount) or 0
+    -- Prefer per-tuning-window counters so nudges never ratchet on stale outcomes
+    local checks = (runtimeState and (runtimeState.tuneChecks ~= nil and runtimeState.tuneChecks or runtimeState.checkCount)) or 0
+    local hits = (runtimeState and (runtimeState.tuneHits ~= nil and runtimeState.tuneHits or runtimeState.hitCount)) or 0
+    local buys = (runtimeState and (runtimeState.tuneBuys ~= nil and runtimeState.tuneBuys or runtimeState.buyCount)) or 0
+    local losts = (runtimeState and (runtimeState.tuneLosts ~= nil and runtimeState.tuneLosts or runtimeState.lostCount)) or 0
+    local totalChecks = (runtimeState and runtimeState.checkCount) or checks
     local hitRate = checks > 0 and (hits / checks) or 0
     local outcomes = buys + losts
     local lostRatio = outcomes > 0 and (losts / outcomes) or 0
 
-    local targetPct = capPct
-    local reason = string.format("%d%% ROI target", targetMinROI)
-
-    if checks >= minChecks then
+    -- Safe cold-start: never jump above curPct before gathering minChecks scans
+    local targetPct = math.min(curPct, capPct)
+    local reason
+    if checks < minChecks then
+        if curPct > capPct then
+            reason = string.format("capped to %d%% ROI", targetMinROI)
+        else
+            reason = string.format("gathering data (%d/%d)", checks, minChecks)
+        end
+    else
+        reason = string.format("%d%% ROI target", targetMinROI)
         if hits == 0 then
             targetPct = math.min(capPct, curPct + 2)
             if targetPct > curPct then
@@ -431,10 +440,10 @@ function C.ComputeSuggestedMaxPct(entry, runtimeState)
         suggestedPct = math.max(minPct, math.min(capPct, targetPct))
     end
 
-    local suggestedMax = math.floor(baseDenom * (suggestedPct / 100) + 0.5)
+    local suggestedMax = math.floor(baseDenom * (suggestedPct / 100))
     local estROI = suggestedMax > 0 and ((breakeven - suggestedMax) / suggestedMax) or 0
-    local conf = (checks >= 150 and med4h > 0) and "high"
-        or ((checks >= minChecks or med4h > 0) and "med" or "low")
+    local conf = (totalChecks >= 150 and med4h > 0) and "high"
+        or ((totalChecks >= minChecks or med4h > 0) and "med" or "low")
 
     return {
         suggestedPct = suggestedPct,

@@ -116,6 +116,10 @@ function E.GetItemState(itemID)
             checkCount = 0,
             buyCount = 0,
             lostCount = 0,
+            tuneChecks = 0,
+            tuneHits = 0,
+            tuneBuys = 0,
+            tuneLosts = 0,
             lastAutoTuneAt = 0,
             history = {},       -- array of { kind = "none"|"hit"|"near"|"close", cap = bool, height = 0..1 }
         }
@@ -568,6 +572,11 @@ function E.ApplySuggestionToItem(entry, st, force)
     st.lastAutoTuneAt = now
     if sug.suggestedPct ~= curPct then
         entry.maxPct = sug.suggestedPct
+        -- Reset tuning window so the next nudge requires fresh scans/outcomes
+        st.tuneChecks = 0
+        st.tuneHits = 0
+        st.tuneBuys = 0
+        st.tuneLosts = 0
         E.AddFeed("TUNE", string.format("%s maxPct %d%% -> %d%% (%s)",
             entry.name, curPct, sug.suggestedPct, sug.reason))
         return true
@@ -794,6 +803,7 @@ function E.ProcessSearchResults(itemID, results)
 
     E.session.checks = E.session.checks + 1
     st.checkCount = (st.checkCount or 0) + 1
+    st.tuneChecks = (st.tuneChecks or 0) + 1
     C.RecordHourlyCheck()
     st.lastCheckAt = now
     st.lastLow = eval.lowestPrice
@@ -837,6 +847,7 @@ function E.ProcessSearchResults(itemID, results)
         -- HIT!
         E.session.hits = E.session.hits + 1
         st.hitCount = (st.hitCount or 0) + 1
+        st.tuneHits = (st.tuneHits or 0) + 1
         C.RecordHourlyEvent("hits")
         st.lastHitAt = now
         st.lastStatus = "HIT"
@@ -1004,6 +1015,7 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
         end
         E.session.losts = E.session.losts + 1
         st.lostCount = (st.lostCount or 0) + 1
+        st.tuneLosts = (st.tuneLosts or 0) + 1
         st.lastLostAt = now
         st.lastStatus = "LOST"
         st.lastStatusAt = now
@@ -1033,6 +1045,7 @@ function E.OnCommodityPriceUnavailable()
     end
     E.session.losts = E.session.losts + 1
     st.lostCount = (st.lostCount or 0) + 1
+    st.tuneLosts = (st.tuneLosts or 0) + 1
     st.lastLostAt = now
     st.lastStatus = "LOST"
     st.lastStatusAt = now
@@ -1088,6 +1101,7 @@ function E.OnCommodityPurchaseSucceeded()
 
     st.lastBuyAt = now
     st.buyCount = (st.buyCount or 0) + 1
+    st.tuneBuys = (st.tuneBuys or 0) + 1
     st.lastStatus = "BUY"
     st.lastStatusAt = now
     MarkLastBarCap(st, "buy")
@@ -1138,6 +1152,7 @@ function E.OnCommodityPurchaseFailed()
     local st = E.GetItemState(p.itemID)
     E.session.losts = E.session.losts + 1
     st.lostCount = (st.lostCount or 0) + 1
+    st.tuneLosts = (st.tuneLosts or 0) + 1
     st.lastLostAt = now
     st.lastStatus = "LOST"
     st.lastStatusAt = now

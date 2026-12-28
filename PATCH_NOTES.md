@@ -8,6 +8,10 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 - Added a **`SUGGEST`** mode toggle button directly next to **`AUTO-SCAN`** in the main console toolbar.
 - Enabling **`SUGGEST`** automatically turns on **`AUTO-SCAN`**, runs an immediate suggestion pass on enabled items, and safely auto-applies ROI-driven `maxPct` updates after scans (rate-limited to once every `60s` per item, logging `TUNE` entries in the Live Feed).
 - Hard guardrails remain enforced: respects **Target Min ROI %**, `suggestMinPct` (`40%`), `suggestHardMaxPct` (`85%`), and never overwrites items with an explicit Fixed Max price override.
+- **Suggest math fixes:**
+  - Uses dedicated per-tuning-window counters (`tuneChecks`, `tuneHits`, `tuneBuys`, `tuneLosts`) reset after every applied adjustment, preventing runaway `±2%` ratcheting on stale outcomes.
+  - Switched `breakeven`, `roiMaxPrice`, `roiCeilingPct`, and `suggestedMax` to strict `math.floor(...)` (round down) so net ROI never dips slightly below `targetMinROI`.
+  - Cold-start safety: before `suggestMinChecks` (`50`) scans are collected, `SUGGEST` only caps down if above your ROI ceiling instead of jumping straight up to the ceiling.
 
 ---
 
