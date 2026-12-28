@@ -49,6 +49,8 @@ local DEFAULT_DB = {
         postUndercut = 0,    -- copper undercut when posting
         soundOnHit = true,
         soundOnBuy = true,
+        muteOtherAudio = false, -- mute music/ambience/SFX/dialog while AH is open (keeps Master dings)
+        alertVolume = 0.7,      -- Master volume while muting other audio (0.1 - 1.0)
     },
     watchlist = {},
     ledger = {},

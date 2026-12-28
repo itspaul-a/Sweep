@@ -14,6 +14,7 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
   - Stays smoothly visible during `Verifying Price...` and `Sealing Purchase...`, with a draining countdown bar along the bottom tied to `hitTimeout` / `confirmTimeout`.
   - Saves dragged position in `SweepDB.ui` and can be toggled on/off via **`Buy Alert Popup`** in **`TOOLS`**.
 - **Alert ding sounds (`Core/Engine.lua`, `Main.lua`):** Plays crisp Warcraft dings on the `"Master"` channel — `READY_CHECK` (`8960`) when the popup appears (`Tap 1`), `TELL_MESSAGE` (`3081`) when the quote locks (`Tap 2`), and `LOOT_WINDOW_COIN_SOUND` (`120`) on purchase. Toggle anytime with `/sweep sound`.
+- **Mute other audio at AH (`Core/Engine.lua`, `Main.lua`, `UI/Popups.lua`):** Like BetterFishing, caches and mutes `Music`, `Ambience`, `Dialog`, `PetSounds`, and `SFX` while the AH is open, keeping only the `"Master"` channel active (including `Sound_EnableSoundWhenGameIsInBG = 1`) so only Sweep's alert dings come through — even when alt-tabbed. Automatically restores all CVars on `AUCTION_HOUSE_CLOSED`, `PLAYER_LOGOUT`, and crash recovery on next load. Toggle via **`Mute Other Audio at AH`** in **`TOOLS`** or `/sweep mute`.
 
 ---
 

@@ -64,6 +64,7 @@ local EVENTS = {
     "PLAYER_SOFT_INTERACT_CHANGED",
     "PLAYER_ENTERING_WORLD",
     "PLAYER_MONEY",
+    "PLAYER_LOGOUT",
     "GET_ITEM_INFO_RECEIVED",
 }
 
@@ -137,12 +138,17 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
     elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
         E.OnSoftInteractChanged(arg1, arg2)
 
-    elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_MONEY" then
+    elseif event == "PLAYER_MONEY" or event == "PLAYER_ENTERING_WORLD" then
         if C.db and C.RecordGoldSample() then
             E.Notify()
         end
         if event == "PLAYER_ENTERING_WORLD" and C.db and ns.Popups and ns.Popups.RestorePopouts then
             ns.Popups.RestorePopouts()
+        end
+
+    elseif event == "PLAYER_LOGOUT" then
+        if E.audioMuted then
+            E.SetMuteOtherAudio(false)
         end
 
     elseif event == "GET_ITEM_INFO_RECEIVED" then
@@ -253,7 +259,16 @@ SlashCmdList["SWEEP"] = function(msg)
         C.db.defaults.soundOnHit = on
         C.db.defaults.soundOnBuy = on
         U.Print("Alert sounds: " .. (on and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
+    elseif cmd == "mute" then
+        local on = not C.db.defaults.muteOtherAudio
+        C.db.defaults.muteOtherAudio = on
+        if E.ahOpen then
+            E.SetMuteOtherAudio(on)
+        elseif not on and E.audioMuted then
+            E.SetMuteOtherAudio(false)
+        end
+        U.Print("Mute other audio at AH: " .. (on and (U.Colors.hit .. "ON") or (U.Colors.lost .. "OFF")) .. U.Colors.endc)
     else
-        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|group <name> <on|off>|release|reset|autoshow]")
+        U.Print("Commands: /sweep [show|hide|add <item>|ledger|chart|tools|export|import|scale <n>|reserve <g>|cap <g>|group <name> <on|off>|sound|mute|release|reset|autoshow]")
     end
 end

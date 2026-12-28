@@ -261,11 +261,77 @@ function E.Init()
     if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady then
         E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
     end
+    -- Crash recovery: restore audio CVars if a previous session exited while muted
+    if C.db and type(C.db.savedAudioCVars) == "table" and next(C.db.savedAudioCVars) ~= nil then
+        E.SetMuteOtherAudio(false)
+    end
+end
+
+local AUDIO_CVARS = {
+    "Sound_MasterVolume",
+    "Sound_SFXVolume",
+    "Sound_MusicVolume",
+    "Sound_AmbienceVolume",
+    "Sound_DialogVolume",
+    "Sound_EnableAmbience",
+    "Sound_EnableMusic",
+    "Sound_EnablePetSounds",
+    "Sound_EnableSoundWhenGameIsInBG",
+    "Sound_EnableAllSound",
+    "Sound_EnableSFX",
+}
+
+E.audioMuted = false
+
+function E.SetMuteOtherAudio(enable)
+    if not SetCVar or not GetCVar or not C.db then return false end
+    if enable then
+        if E.audioMuted then return true end
+        local cache = {}
+        for _, name in ipairs(AUDIO_CVARS) do
+            local ok, val = pcall(GetCVar, name)
+            if ok and val ~= nil then
+                cache[name] = val
+            end
+        end
+        C.db.savedAudioCVars = cache
+        E.audioMuted = true
+
+        -- Mute all background game audio while keeping Master channel alive for Sweep dings
+        pcall(SetCVar, "Sound_EnableAmbience", 0)
+        pcall(SetCVar, "Sound_AmbienceVolume", 0)
+        pcall(SetCVar, "Sound_EnableMusic", 0)
+        pcall(SetCVar, "Sound_MusicVolume", 0)
+        pcall(SetCVar, "Sound_DialogVolume", 0)
+        pcall(SetCVar, "Sound_EnablePetSounds", 0)
+        pcall(SetCVar, "Sound_EnableSFX", 0)
+        pcall(SetCVar, "Sound_SFXVolume", 0)
+
+        pcall(SetCVar, "Sound_EnableAllSound", 1)
+        pcall(SetCVar, "Sound_EnableSoundWhenGameIsInBG", 1)
+        local vol = tonumber(C.db.defaults and C.db.defaults.alertVolume) or 0.7
+        vol = math.max(0.1, math.min(1.0, vol))
+        pcall(SetCVar, "Sound_MasterVolume", vol)
+        return true
+    else
+        local cache = C.db.savedAudioCVars
+        if type(cache) == "table" then
+            for name, val in pairs(cache) do
+                pcall(SetCVar, name, val)
+            end
+        end
+        C.db.savedAudioCVars = nil
+        E.audioMuted = false
+        return true
+    end
 end
 
 function E.OnAuctionHouseShow()
     E.ahOpen = true
     E.bagsDirty = true
+    if C.db and C.db.defaults and C.db.defaults.muteOtherAudio then
+        E.SetMuteOtherAudio(true)
+    end
     if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady then
         E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
     else
@@ -294,6 +360,9 @@ function E.OnAuctionHouseClosed()
     E.buyStartedAt = nil
     E.lockItemID = nil
     E.lockAttempts = 0
+    if E.audioMuted then
+        E.SetMuteOtherAudio(false)
+    end
     SetState(E.STATE_IDLE, "Auction House closed.")
     FireUpdate()
 end

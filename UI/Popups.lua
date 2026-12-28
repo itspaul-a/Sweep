@@ -3183,7 +3183,7 @@ function P.ToggleTools(anchor)
     end
     if not toolsFrame then
         local f = CreateFrame("Frame", "SweepToolsFrame", UIParent, "BackdropTemplate")
-        f:SetSize(440, 304)
+        f:SetSize(440, 334)
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -3224,8 +3224,15 @@ function P.ToggleTools(anchor)
         buyPopLbl:SetText("Buy Alert Popup")
         f.buyPopCB = buyPopCB
 
+        local muteCB = T.CreateCheckbox(f, 14)
+        muteCB:SetPoint("TOPLEFT", 242, -93)
+        local muteLbl = T.CreateText(f, 10, { 0.86, 0.78, 0.62, 1 }, "LEFT", "MIDDLE")
+        muteLbl:SetPoint("LEFT", muteCB, "RIGHT", 6, 0)
+        muteLbl:SetText("Mute Other Audio at AH")
+        f.muteCB = muteCB
+
         local saveBtn = T.CreateButton(f, "Apply Settings", 168, 22, "green")
-        saveBtn:SetPoint("TOPLEFT", 242, -96)
+        saveBtn:SetPoint("TOPLEFT", 242, -118)
         saveBtn:SetScript("OnClick", function()
             local r = U.ParseMoneyInput(f.reserveBox:GetText())
             C.db.defaults.goldReserve = (r and r >= 0) and r or 0
@@ -3240,19 +3247,26 @@ function P.ToggleTools(anchor)
             end
             C.db.defaults.adaptiveScan = adaptCB:GetChecked() and true or false
             C.db.ui.showBuyPopup = buyPopCB:GetChecked() and true or false
+            local wantMute = muteCB:GetChecked() and true or false
+            C.db.defaults.muteOtherAudio = wantMute
+            if E.ahOpen then
+                E.SetMuteOtherAudio(wantMute)
+            elseif not wantMute and E.audioMuted then
+                E.SetMuteOtherAudio(false)
+            end
             P.UpdateBuyPopup()
             U.Print("Tools settings applied.")
             E.Notify()
         end)
 
         local exportWL = T.CreateButton(f, "Export Watchlist", 168, 22, "gold")
-        exportWL:SetPoint("TOPLEFT", 242, -122)
+        exportWL:SetPoint("TOPLEFT", 242, -144)
         exportWL:SetScript("OnClick", function()
             P.ShowTextModal("Export Watchlist", C.ExportWatchlist(), f)
         end)
 
         local importWL = T.CreateButton(f, "Import List", 168, 22, "default")
-        importWL:SetPoint("TOPLEFT", 242, -148)
+        importWL:SetPoint("TOPLEFT", 242, -170)
         importWL:SetScript("OnClick", function()
             P.ShowTextModal("Import Watchlist / Auctionator", "", f, "Import", function(txt)
                 local a, sk = C.ImportWatchlist(txt)
@@ -3262,11 +3276,11 @@ function P.ToggleTools(anchor)
         end)
 
         local gDiv = T.CreateDivider(f, false, 1)
-        gDiv:SetPoint("TOPLEFT", 14, -172)
-        gDiv:SetPoint("TOPRIGHT", -14, -172)
+        gDiv:SetPoint("TOPLEFT", 14, -196)
+        gDiv:SetPoint("TOPRIGHT", -14, -196)
 
         local gHdr = T.CreateText(f, 9, { 0.94, 0.78, 0.38, 1 }, "LEFT", "MIDDLE")
-        gHdr:SetPoint("TOPLEFT", 16, -180)
+        gHdr:SetPoint("TOPLEFT", 16, -204)
         gHdr:SetText("WATCHLIST GROUPS (click to toggle group)")
 
         f.groupBtns = {}
@@ -3274,7 +3288,7 @@ function P.ToggleTools(anchor)
             local col = (i - 1) % 2
             local row = math.floor((i - 1) / 2)
             local gb = T.CreateToggleButton(f, "", 198, 22)
-            gb:SetPoint("TOPLEFT", 16 + col * 206, -198 - row * 25)
+            gb:SetPoint("TOPLEFT", 16 + col * 206, -222 - row * 25)
             gb:SetScript("OnClick", function()
                 if gb._group then
                     C.SetGroupEnabled(gb._group, not gb._turnOff)
@@ -3287,7 +3301,7 @@ function P.ToggleTools(anchor)
         end
 
         f.groupEmpty = T.CreateText(f, 9, { 0.68, 0.60, 0.48, 1 }, "LEFT", "MIDDLE")
-        f.groupEmpty:SetPoint("TOPLEFT", 16, -206)
+        f.groupEmpty:SetPoint("TOPLEFT", 16, -230)
         f.groupEmpty:SetText("No groups yet. Right-click an item > Settings to set a Group.")
 
         toolsFrame = f
@@ -3313,6 +3327,7 @@ function P.RefreshTools()
     f.scaleBox:SetText(string.format("%.2f", C.db.ui.scale or 1.0))
     f.adaptCB:SetChecked(C.db.defaults.adaptiveScan ~= false)
     if f.buyPopCB then f.buyPopCB:SetChecked(C.db.ui.showBuyPopup ~= false) end
+    if f.muteCB then f.muteCB:SetChecked(C.db.defaults.muteOtherAudio == true) end
 
     local groups = C.GetGroups()
     f.groupEmpty:SetShown(#groups == 0)
