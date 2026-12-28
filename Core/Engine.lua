@@ -970,6 +970,7 @@ function E.OnCommodityPurchaseSucceeded()
         estProfit = profit,
         tag = p.tag or "",
     })
+    C.RecordBuyStat(p.itemID, p.qty, unit)
 
     if C.db.modes.lockOn then
         E.lockItemID = p.itemID

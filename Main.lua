@@ -137,6 +137,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
         if C.db and C.RecordGoldSample() then
             E.Notify()
         end
+        if event == "PLAYER_ENTERING_WORLD" and C.db and ns.Popups and ns.Popups.RestorePopouts then
+            ns.Popups.RestorePopouts()
+        end
 
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if arg1 and arg2 and C.db then

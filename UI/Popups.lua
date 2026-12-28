@@ -874,6 +874,30 @@ end
 
 local popoutWindows = {}
 local popoutCounter = 0
+local popoutsRestored = false
+
+local function SaveCurrentPopouts()
+    if not C.db or not C.db.ui then return end
+    if not C.db.ui.restorePopouts then
+        C.SavePopoutLayouts({})
+        return
+    end
+    local layouts = {}
+    for _, w in ipairs(popoutWindows) do
+        if w and w:IsShown() and w.chartItemID then
+            local pt, _, relPt, x, y = w:GetPoint(1)
+            layouts[#layouts + 1] = {
+                itemID = w.chartItemID,
+                tf = w.chartTF or "15M",
+                point = pt or "CENTER",
+                relPoint = relPt or "CENTER",
+                x = x or 0,
+                y = y or 0,
+            }
+        end
+    end
+    C.SavePopoutLayouts(layouts)
+end
 
 local function RefreshPopoutWindow(w)
     if not w or not w:IsShown() or not w.chartPanel then return end
@@ -953,8 +977,44 @@ local function BuildChartPanel(parent, hostState, opts)
 
     local headerStats = T.CreateText(p, 10, { 0.90, 0.84, 0.72, 1 }, "RIGHT", "MIDDLE")
     headerStats:SetPoint("TOPRIGHT", -2, -6)
-    headerStats:SetWidth(240)
+    headerStats:SetWidth(124)
     p.headerStats = headerStats
+
+    -- Compact chart overlay toggles (SMA, Mkrs, Keep popouts)
+    local keepBtn = T.CreateToggleButton(p, "Keep", 38, 18)
+    keepBtn:SetPoint("RIGHT", headerStats, "LEFT", -6, 0)
+    keepBtn:SetScript("OnClick", function()
+        if not C.db then return end
+        C.db.ui.restorePopouts = not C.db.ui.restorePopouts
+        SaveCurrentPopouts()
+        P.RefreshLedger()
+    end)
+    keepBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Remember Pop-Out Windows", 1.00, 0.84, 0.36)
+        GameTooltip:AddLine("Re-open your pop-out charts after /reload or login.", 0.90, 0.84, 0.72, true)
+        GameTooltip:Show()
+    end)
+    keepBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    p.keepBtn = keepBtn
+
+    local mkrBtn = T.CreateToggleButton(p, "Mkrs", 38, 18)
+    mkrBtn:SetPoint("RIGHT", keepBtn, "LEFT", -3, 0)
+    mkrBtn:SetScript("OnClick", function()
+        if not C.db then return end
+        C.db.ui.showExecMarkers = not C.db.ui.showExecMarkers
+        P.RefreshLedger()
+    end)
+    p.mkrBtn = mkrBtn
+
+    local smaBtn = T.CreateToggleButton(p, "SMA", 34, 18)
+    smaBtn:SetPoint("RIGHT", mkrBtn, "LEFT", -3, 0)
+    smaBtn:SetScript("OnClick", function()
+        if not C.db then return end
+        C.db.ui.showSMA = not C.db.ui.showSMA
+        P.RefreshLedger()
+    end)
+    p.smaBtn = smaBtn
 
     -- Main Candlestick Chart Canvas
     local canvas = CreateFrame("Frame", nil, p, "BackdropTemplate")
@@ -1045,6 +1105,35 @@ local function BuildChartPanel(parent, hostState, opts)
     sellTag:Hide()
     p.sellTag = sellTag
 
+    -- Avg Buy reference line & pill tag (sky-blue)
+    local buyLine = canvas:CreateTexture(nil, "OVERLAY", nil, 1)
+    buyLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    buyLine:SetVertexColor(0.36, 0.72, 1.00, 0.88)
+    buyLine:SetHeight(1)
+    buyLine:Hide()
+    p.buyLine = buyLine
+
+    local buyTag = CreateFrame("Frame", nil, canvas, "BackdropTemplate")
+    buyTag:SetSize(60, 14)
+    buyTag:SetFrameLevel(canvas:GetFrameLevel() + 4)
+    T.ApplyBox(buyTag, { 0.08, 0.18, 0.34, 0.98 }, { 0.36, 0.72, 1.00, 0.95 }, T.ROW_BACKDROP)
+    buyTag.txt = T.CreateText(buyTag, 7, { 0.62, 0.86, 1.00, 1 }, "CENTER", "MIDDLE")
+    buyTag.txt:SetAllPoints()
+    buyTag:Hide()
+    p.buyTag = buyTag
+
+    -- SMA(5) trend line segments
+    p.smaLines = {}
+    if canvas.CreateLine then
+        for i = 1, MAX_CANDLES - 1 do
+            local ln = canvas:CreateLine(nil, "OVERLAY", nil, 2)
+            ln:SetThickness(1.5)
+            ln:SetColorTexture(1.00, 0.95, 0.82, 0.68)
+            ln:Hide()
+            p.smaLines[i] = ln
+        end
+    end
+
     -- Candlestick columns
     p.candles = {}
     for i = 1, MAX_CANDLES do
@@ -1064,6 +1153,16 @@ local function BuildChartPanel(parent, hostState, opts)
         dipDot:SetVertexColor(1.00, 0.84, 0.32, 0.98)
         dipDot:Hide()
         hit.dipDot = dipDot
+
+        local execBuy = T.CreateText(hit, 7, { 0.45, 0.82, 1.00, 1 }, "CENTER", "MIDDLE", "OUTLINE")
+        execBuy:SetText("B")
+        execBuy:Hide()
+        hit.execBuy = execBuy
+
+        local execSell = T.CreateText(hit, 7, { 0.84, 0.68, 1.00, 1 }, "CENTER", "MIDDLE", "OUTLINE")
+        execSell:SetText("S")
+        execSell:Hide()
+        hit.execSell = execSell
 
         local hl = hit:CreateTexture(nil, "OVERLAY", nil, 0)
         hl:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -1094,6 +1193,14 @@ local function BuildChartPanel(parent, hostState, opts)
                 local sp = (c.c - meta.avgSell) / meta.avgSell
                 local sc = c.c >= meta.avgSell and U.Colors.post or U.Colors.textDim
                 GameTooltip:AddLine("vs Avg Sell: " .. sc .. U.FormatPct(sp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.avgSell) .. ")")
+            end
+            if meta.avgBuy and meta.avgBuy > 0 then
+                local bp = (c.c - meta.avgBuy) / meta.avgBuy
+                local bc = c.c <= meta.avgBuy and "|cff5bbcff" or U.Colors.textDim
+                GameTooltip:AddLine("vs Avg Buy: " .. bc .. U.FormatPct(bp, true) .. U.Colors.endc .. "  (" .. U.FormatMoneyShort(meta.avgBuy) .. ")")
+            end
+            if meta.exec and (meta.exec.buys > 0 or meta.exec.sells > 0) then
+                GameTooltip:AddLine(string.format("Trades: %d buy, %d post", meta.exec.buys or 0, meta.exec.sells or 0), 0.72, 0.88, 1.00)
             end
             GameTooltip:AddLine(string.format("Scans: %d   Supply: %d", c.v or 0, c.q or 0), 0.76, 0.70, 0.58)
             if (c.u or 0) > 0 then
@@ -1129,7 +1236,7 @@ local function BuildChartPanel(parent, hostState, opts)
 
     local volLegend = T.CreateText(volCard, 8, { 0.76, 0.70, 0.58, 1 }, "RIGHT", "MIDDLE")
     volLegend:SetPoint("TOPRIGHT", -10, -5)
-    volLegend:SetText("|cff4ade80Bull|r  |cffef5350Bear|r  |cffffd24dFloor|r  |cff5eead4Max|r  |cffc4a1ffSell|r")
+    volLegend:SetText("|cff4ade80Bull|r |cffef5350Bear|r |cffffd24dFlr|r |cff5eead4Max|r |cff5bbcffBuy|r |cffc4a1ffSell|r")
 
     p.volBars = {}
     for i = 1, MAX_CANDLES do
@@ -2015,7 +2122,22 @@ local function RenderChartPanel(p, hostState)
     p.maxTag:Hide()
     p.sellLine:Hide()
     p.sellTag:Hide()
+    p.buyLine:Hide()
+    p.buyTag:Hide()
     p.buyZone:Hide()
+    for i = 1, MAX_CANDLES - 1 do
+        if p.smaLines[i] then p.smaLines[i]:Hide() end
+    end
+    for i = 1, MAX_CANDLES do
+        if p.candles[i].execBuy then p.candles[i].execBuy:Hide() end
+        if p.candles[i].execSell then p.candles[i].execSell:Hide() end
+    end
+
+    if C.db and C.db.ui then
+        if p.smaBtn then p.smaBtn:SetActive(C.db.ui.showSMA ~= false) end
+        if p.mkrBtn then p.mkrBtn:SetActive(C.db.ui.showExecMarkers ~= false) end
+        if p.keepBtn then p.keepBtn:SetActive(C.db.ui.restorePopouts == true) end
+    end
 
     if not entry then
         p.itemIcon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
@@ -2034,6 +2156,10 @@ local function RenderChartPanel(p, hostState)
     local st = E.GetItemState(entry.itemID)
     local maxPrice, floor, floorSrc = C.ComputeMaxPrice(entry, st)
     local avgSell, soldQty = C.GetAvgSellPrice(entry.itemID)
+    local avgBuy, boughtQty = C.GetAvgBuyPrice(entry.itemID)
+    local execMap = C.GetExecutionsForCandles(entry.itemID, tf)
+    local showSMA = not (C.db and C.db.ui and C.db.ui.showSMA == false)
+    local showMkrs = not (C.db and C.db.ui and C.db.ui.showExecMarkers == false)
     p.itemIcon:SetTexture(entry.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     local nameStr = entry.name or ("Item #" .. entry.itemID)
     if entry.tag and entry.tag ~= "" then
@@ -2088,6 +2214,10 @@ local function RenderChartPanel(p, hostState)
     if avgSell > 0 then
         if avgSell < minP then minP = avgSell end
         if avgSell > maxP then maxP = avgSell end
+    end
+    if avgBuy > 0 then
+        if avgBuy < minP then minP = avgBuy end
+        if avgBuy > maxP then maxP = avgBuy end
     end
     if maxP <= minP then
         local pad = math.max(10, math.floor(maxP * 0.12))
@@ -2154,6 +2284,16 @@ local function RenderChartPanel(p, hostState)
         activeTags[#activeTags + 1] = { frame = p.sellTag, y = sellY }
     end
 
+    if avgBuy > 0 then
+        local buyY = PriceToY(avgBuy)
+        p.buyLine:ClearAllPoints()
+        p.buyLine:SetPoint("BOTTOMLEFT", p.canvas, "BOTTOMLEFT", plotX, buyY)
+        p.buyLine:SetWidth(plotW)
+        p.buyLine:Show()
+        p.buyTag.txt:SetText("B " .. U.FormatMoneyShort(avgBuy))
+        activeTags[#activeTags + 1] = { frame = p.buyTag, y = buyY }
+    end
+
     if #activeTags > 0 then
         table.sort(activeTags, function(a, b) return a.y < b.y end)
         local minGap = 15
@@ -2190,8 +2330,10 @@ local function RenderChartPanel(p, hostState)
     local usedW = slotW * n + gap * (n - 1)
     local startX = plotX + math.floor((plotW - usedW) / 2)
 
+    local smaPoints = {}
     for i = 1, n do
         local c = candles[i]
+        local exec = execMap[c.t]
         local x = startX + (i - 1) * (slotW + gap)
         local isBull = (c.c >= c.o)
         local col = isBull and U.RGB.hit or U.RGB.lost
@@ -2206,8 +2348,20 @@ local function RenderChartPanel(p, hostState)
         local wickH = math.max(2, yHigh - yLow)
         local centerX = x + math.floor(slotW * 0.5)
 
+        if showSMA and i >= 2 then
+            local winStart = math.max(1, i - 4)
+            local sum, cnt = 0, 0
+            for j = winStart, i do
+                sum = sum + candles[j].c
+                cnt = cnt + 1
+            end
+            smaPoints[i] = { x = centerX, y = PriceToY(sum / cnt) }
+        elseif showSMA then
+            smaPoints[i] = { x = centerX, y = yClose }
+        end
+
         local cf = p.candles[i]
-        cf._data = { candle = c, tf = tf, floor = floor, maxPrice = maxPrice, avgSell = avgSell }
+        cf._data = { candle = c, tf = tf, floor = floor, maxPrice = maxPrice, avgSell = avgSell, avgBuy = avgBuy, exec = exec }
         cf:ClearAllPoints()
         cf:SetPoint("BOTTOMLEFT", x, plotBaseY)
         cf:SetSize(slotW, plotH)
@@ -2230,6 +2384,21 @@ local function RenderChartPanel(p, hostState)
         else
             cf.dipDot:Hide()
         end
+
+        if showMkrs and exec and exec.buys > 0 then
+            cf.execBuy:ClearAllPoints()
+            cf.execBuy:SetPoint("TOP", p.canvas, "BOTTOMLEFT", centerX, math.max(plotBaseY + 10, yLow - 3))
+            cf.execBuy:Show()
+        else
+            cf.execBuy:Hide()
+        end
+        if showMkrs and exec and exec.sells > 0 then
+            cf.execSell:ClearAllPoints()
+            cf.execSell:SetPoint("BOTTOM", p.canvas, "BOTTOMLEFT", centerX, math.min(plotBaseY + plotH - 8, yHigh + 3))
+            cf.execSell:Show()
+        else
+            cf.execSell:Hide()
+        end
         cf:Show()
 
         -- Aligned scan-activity volume bar
@@ -2250,19 +2419,34 @@ local function RenderChartPanel(p, hostState)
         end
     end
 
+    if showSMA then
+        for i = 1, n - 1 do
+            local ln = p.smaLines[i]
+            if ln and smaPoints[i] and smaPoints[i + 1] then
+                ln:SetStartPoint("BOTTOMLEFT", p.canvas, smaPoints[i].x, smaPoints[i].y)
+                ln:SetEndPoint("BOTTOMLEFT", p.canvas, smaPoints[i + 1].x, smaPoints[i + 1].y)
+                ln:Show()
+            end
+        end
+    end
+
     p.xStartLbl:SetText(U.FormatCandleTime(candles[1].t, tf))
     p.xMidLbl:SetText(n >= 3 and U.FormatCandleTime(candles[math.ceil(n / 2)].t, tf) or "")
     p.xEndLbl:SetText(U.FormatCandleTime(candles[n].t, tf))
 
-    local sellPart = (avgSell > 0)
-        and string.format("%sSell:%s %s (x%d)", U.Colors.post, U.Colors.endc, U.FormatMoneyShort(avgSell), soldQty)
-        or (U.Colors.textMute .. "Sell: -" .. U.Colors.endc)
+    local buyPart = (avgBuy > 0) and string.format("|cff5bbcffB:|r%s ", U.FormatMoneyShort(avgBuy)) or ""
+    local sellPart = (avgSell > 0) and string.format("%sS:%s%s ", U.Colors.post, U.Colors.endc, U.FormatMoneyShort(avgSell)) or ""
+    local spreadPart = ""
+    if avgBuy > 0 and avgSell > 0 then
+        local sp = math.floor(avgSell * 0.95 + 0.5) - avgBuy
+        local spCol = sp >= 0 and U.Colors.hit or U.Colors.lost
+        spreadPart = string.format("%sNet %s%s%s ", spCol, sp >= 0 and "+" or "", U.FormatMoneyShort(sp), U.Colors.endc)
+    end
     p.footStats:SetText(string.format(
-        "%sH:%s %s  %sL:%s %s  %sAvg:%s %s  %s   %sDips:%s %d/%d",
+        "%sH:%s%s %sL:%s%s  %s%s%s%sDips:%s%d/%d",
         U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.maxH),
         U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.minL),
-        U.Colors.textDim, U.Colors.endc, U.FormatMoneyShort(series.avgClose),
-        sellPart,
+        buyPart, sellPart, spreadPart,
         U.Colors.buy, U.Colors.endc, series.buyZoneCount, n))
 end
 
@@ -2297,7 +2481,10 @@ local function AcquirePopoutWindow()
         self:Raise()
         self:StartMoving()
     end)
-    w:SetScript("OnDragStop", w.StopMovingOrSizing)
+    w:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SaveCurrentPopouts()
+    end)
     w:SetScript("OnMouseDown", function(self) self:Raise() end)
     T.ApplyOuterFrame(w)
     w.isPopout = true
@@ -2310,7 +2497,10 @@ local function AcquirePopoutWindow()
 
     local closeBtn = T.CreateButton(w, "X", 22, 20, "default")
     closeBtn:SetPoint("TOPRIGHT", -12, -12)
-    closeBtn:SetScript("OnClick", function() w:Hide() end)
+    closeBtn:SetScript("OnClick", function()
+        w:Hide()
+        SaveCurrentPopouts()
+    end)
 
     w.tfBtns = {}
     local tfs = { "15M", "1H", "4H", "1D" }
@@ -2385,7 +2575,27 @@ function P.PopOutChart(itemID, tf, anchor)
     w:Show()
     w:Raise()
     RefreshPopoutWindow(w)
+    SaveCurrentPopouts()
     return w
+end
+
+function P.RestorePopouts()
+    if popoutsRestored or not C.db or not C.db.ui or not C.db.ui.restorePopouts then
+        return
+    end
+    popoutsRestored = true
+    local layouts = C.GetPopoutLayouts()
+    for _, lay in ipairs(layouts) do
+        if lay and lay.itemID and C.GetItemEntry(lay.itemID) then
+            local w = AcquirePopoutWindow()
+            w.chartItemID = lay.itemID
+            w.chartTF = lay.tf or "15M"
+            w:ClearAllPoints()
+            w:SetPoint(lay.point or "CENTER", UIParent, lay.relPoint or "CENTER", lay.x or 0, lay.y or 0)
+            w:Show()
+            RefreshPopoutWindow(w)
+        end
+    end
 end
 
 function P.CloseAllPopouts()
@@ -2394,6 +2604,7 @@ function P.CloseAllPopouts()
             w:Hide()
         end
     end
+    SaveCurrentPopouts()
 end
 
 function P.RefreshLedger()

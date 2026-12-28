@@ -54,6 +54,7 @@ local DEFAULT_DB = {
     goldBaseline = nil, -- initial tracked account copper total
     priceCandles = {},  -- [itemID] = { m15 = {...}, d1 = {...} }
     sellStats = {},     -- [itemID] = { qty, total, posts, lastUnit, lastTs }
+    buyStats = {},      -- [itemID] = { qty, total, buys, lastUnit, lastTs }
     knownItems = {},    -- [itemID] = { name = "...", icon = ..., ts = epoch }
     chartPopouts = {},  -- saved popout layouts when ui.restorePopouts is enabled
     maxLedger = 500,
@@ -146,16 +147,27 @@ function C.Init()
     if type(C.db.sellStats) ~= "table" then
         C.db.sellStats = {}
     end
+    if type(C.db.buyStats) ~= "table" then
+        C.db.buyStats = {}
+    end
     if type(C.db.knownItems) ~= "table" then
         C.db.knownItems = {}
     end
 
-    -- One-time backfill of per-item average sell/post prices from existing ledger POST entries
+    -- One-time backfill of per-item average sell/post & buy prices from existing ledger entries
     if not C.db.sellStatsBackfilled then
         C.db.sellStatsBackfilled = true
         for _, r in ipairs(C.db.ledger or {}) do
             if r.kind == "POST" and r.itemID and (r.qty or 0) > 0 and (r.unitPrice or 0) > 0 then
                 C.RecordSellStat(r.itemID, r.qty, r.unitPrice, r.ts)
+            end
+        end
+    end
+    if not C.db.buyStatsBackfilled then
+        C.db.buyStatsBackfilled = true
+        for _, r in ipairs(C.db.ledger or {}) do
+            if r.kind == "BUY" and r.itemID and (r.qty or 0) > 0 and (r.unitPrice or 0) > 0 then
+                C.RecordBuyStat(r.itemID, r.qty, r.unitPrice, r.ts)
             end
         end
     end
@@ -613,6 +625,86 @@ function C.ClearSellStats(itemID)
     else
         C.db.sellStats = {}
     end
+end
+
+function C.RecordBuyStat(itemID, qty, unitPrice, ts)
+    if not C.db or not itemID then return end
+    qty = math.floor((tonumber(qty) or 0) + 0.5)
+    unitPrice = math.floor((tonumber(unitPrice) or 0) + 0.5)
+    if qty <= 0 or unitPrice <= 0 then return end
+    if type(C.db.buyStats) ~= "table" then
+        C.db.buyStats = {}
+    end
+    local s = C.db.buyStats[itemID]
+    if type(s) ~= "table" then
+        s = { qty = 0, total = 0, buys = 0, lastUnit = 0, lastTs = 0 }
+        C.db.buyStats[itemID] = s
+    end
+    s.qty = (s.qty or 0) + qty
+    s.total = (s.total or 0) + (qty * unitPrice)
+    s.buys = (s.buys or 0) + 1
+    s.lastUnit = unitPrice
+    s.lastTs = ts or U.Epoch()
+end
+
+function C.GetAvgBuyPrice(itemID)
+    if not C.db or not itemID or type(C.db.buyStats) ~= "table" then
+        return 0, 0, 0, 0
+    end
+    local s = C.db.buyStats[itemID]
+    if not s or (s.qty or 0) <= 0 then
+        return 0, 0, 0, 0
+    end
+    local avg = math.floor((s.total or 0) / s.qty + 0.5)
+    return avg, s.qty or 0, s.buys or 0, s.lastUnit or 0
+end
+
+function C.ClearBuyStats(itemID)
+    if not C.db or type(C.db.buyStats) ~= "table" then return end
+    if itemID then
+        C.db.buyStats[itemID] = nil
+    else
+        C.db.buyStats = {}
+    end
+end
+
+function C.GetExecutionsForCandles(itemID, tf)
+    local out = {}
+    if not C.db or not itemID or type(C.db.ledger) ~= "table" then return out end
+    local bucketSize = 900
+    if tf == "1D" then
+        bucketSize = 86400
+    elseif tf == "4H" then
+        bucketSize = 14400
+    elseif tf == "1H" then
+        bucketSize = 3600
+    end
+    for _, r in ipairs(C.db.ledger) do
+        if r.itemID == itemID and r.ts then
+            local key = math.floor(r.ts / bucketSize) * bucketSize
+            local rec = out[key]
+            if not rec then
+                rec = { buys = 0, sells = 0 }
+                out[key] = rec
+            end
+            if r.kind == "BUY" then
+                rec.buys = rec.buys + 1
+            elseif r.kind == "POST" then
+                rec.sells = rec.sells + 1
+            end
+        end
+    end
+    return out
+end
+
+function C.SavePopoutLayouts(layouts)
+    if not C.db then return end
+    C.db.chartPopouts = layouts or {}
+end
+
+function C.GetPopoutLayouts()
+    if not C.db or type(C.db.chartPopouts) ~= "table" then return {} end
+    return C.db.chartPopouts
 end
 
 function C.GetPriceCandles(itemID, tf, maxCount)
