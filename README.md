@@ -47,13 +47,16 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
 - **AUTO-SCAN:** Continuously rotates through enabled watchlist items.
 - **SKIP SCAN:** While idle, pressing Action jumps straight to a `StartCommoditiesPurchase` quote on the selected item without waiting for a browse scan.
 - **LOCK ON:** Keeps re-scanning the item you just hit (up to `LOCKED x/8`) so you can catch follow-up cheap listings before rotating away.
-- **POST:** Switches the console to scan your bags for unlocked, non-bound watched commodities and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus **Cut**, clamped to your **Post floor %**, or Floor). Includes a **Cut** (undercut) input, **12h/24h/48h** duration toggle, and per-item **Scan** button. Posts are logged to the Feed/Ledger once `AUCTION_HOUSE_AUCTION_CREATED` confirms them.
+- **POST:** Switches the console to scan your bags for unlocked, non-bound watched commodities and post them via `C_AuctionHouse.PostCommodity` with copper precision (using last seen low minus **Cut**, clamped to your **Post floor %**, or Floor). Supports mousewheel scrolling, **`Post Next`**, **`Undercuts`** scan (via `QueryOwnedAuctions`) with one-click **`Cxl`** cancel on undercut items, **Cut** (undercut) input, **`12h` / `24h` / `48h`** duration toggle, and per-item **`Scan`**. Posts are logged to the Feed/Ledger once `AUCTION_HOUSE_AUCTION_CREATED` confirms them.
+- **TOOLS:** Opens the Tools & Safety popup for **Gold Reserve**, **Session Spend Cap**, **Floor Drift %**, **UI Scale**, **Adaptive Priority Scan**, **Watchlist Groups** toggle, and **Import / Export** (`SWEEP1` and Auctionator shopping list strings).
+- **Minimap Button:** Left-click toggles the console, right-click toggles the Ledger, drag to reposition around the minimap.
 - **LEDGER:** Opens the 5-tab analytics window saved in `SweepDB`:
-  - **HISTORY:** Scrollable buy/post transaction log with net estimated profit (after the 5% AH cut) and ROI.
-  - **PROGRESS:** `7D` / `14D` / `30D` / `ALL` daily and cumulative net profit charts with hover tooltips and a recent-days breakdown.
+  - **HISTORY:** Scrollable buy/post transaction log with net estimated profit (after the 5% AH cut), ROI, and **Export CSV**.
+  - **PROGRESS:** `7D` / `14D` / `30D` / `ALL` daily and cumulative net profit charts with hover tooltips, a recent-days breakdown, **Items** per-item profit leaderboard (`Profit` / `ROI` / `Qty` / `Spread`), and **Export CSV**.
   - **BEST TIMES:** Automatically tracks scans, hits, buys, and profit by local hour (`0–23`), highlighting your best hour, best 2-hour window, and a 24-hour Hit Rate / Profit chart with confidence indicators.
-  - **GOLD:** Tracks total account gold and actual gold earned over time (`PLAYER_MONEY`), with a balance area/line graph, daily gold earned bars, and `7D` / `14D` / `30D` / `ALL` views.
-  - **CHART:** Day-trader style OHLC candlestick chart for every watchlist item across **`15M` / `1H` / `4H` / `1D`** timeframes, showing live **Floor** (gold line), **Max Buy** (teal line), and your quantity-weighted **Avg Sell** (violet line) levels, shaded buy zone, scan-activity volume bars, dip markers, and hover OHLC tooltips. Use **Pop Out** (and **Clone** inside popped-out windows) to open multiple independent, movable live charts at once. Also accessible via `/sweep chart`.
+  - **GOLD:** Tracks total account gold and actual gold earned over time (`PLAYER_MONEY`), with a balance area/line graph, daily gold earned bars, **Export CSV**, and `7D` / `14D` / `30D` / `ALL` views.
+  - **CHART:** Day-trader style OHLC candlestick chart for every watchlist item across **`15M` / `1H` / `4H` / `1D`** timeframes, showing live **Floor** (gold), **Max Buy** (teal), **Avg Buy** (sky-blue), and **Avg Sell** (violet) levels, **SMA(5)** trend line toggle, **`B`/`S` execution markers** toggle, true flip spread, shaded buy zone, scan-activity volume bars, dip markers, and hover OHLC tooltips. Use **Pop Out** / **Clone** for multiple independent live windows, and **Keep** to restore layouts across `/reload`. Also accessible via `/sweep chart`.
+- **Two-step reset safety:** Destructive buttons (`Clear Log`, `Reset Stats`, `Reset Gold`, `Clear Chart`) sit in the bottom-left footer away from `X` and require a second click (`Confirm?`) within 3s.
 
 ## Reading the Console
 
@@ -74,6 +77,12 @@ Because WoW requires a hardware click or keypress to confirm commodity purchases
 | `/sweep add <item>` | Add an item by name, itemID, or link |
 | `/sweep ledger` | Open the Ledger window |
 | `/sweep chart` | Open the Ledger directly on the Candlestick Chart tab |
+| `/sweep tools` | Open the Tools & Safety popup |
+| `/sweep export` / `import` | Open Watchlist Export / Import modal |
+| `/sweep scale <0.7-1.4>` | Set console UI scale |
+| `/sweep reserve <gold>` | Set minimum gold reserve (never spend below this) |
+| `/sweep cap <gold>` | Set session spend cap (`0` = unlimited) |
+| `/sweep group <name> [on\|off]` | Toggle all watchlist items in a group |
 | `/sweep release` | Cancel pending purchase and release lock |
 | `/sweep reset` | Reset current session stats |
 | `/sweep autoshow` | Toggle auto-open/close with the Auction House |

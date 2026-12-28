@@ -4,6 +4,36 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — Full Feature Upgrade Pack (5 Commits)
+
+### Step 1: Safety Caps, Adaptive Scanning & Floor Drift (`9820d9f`)
+- Added **Gold Reserve** (`goldReserve`) and **Session Spend Cap** (`sessionSpendCap`) enforced in `EvaluateCommodityResults` and `OnCommodityPriceUpdated`.
+- Added **Adaptive Priority Scanning** (`adaptiveScan`) that backs off on zero-supply items so active items scan faster.
+- Added **Floor Drift Warning** (`[!]` badge on watchlist rows when recent `1H` median / low drifts past `floorDriftPct` from a manual Floor).
+- Added two-step **`Confirm?`** safety (auto-disarms after 3s) on all `Clear` / `Reset` buttons.
+- Fixed `C.Init()` to bind `C.db = SweepDB` before seeding fresh watchlists.
+
+### Step 2: `Avg Buy`, SMA Trend, Execution Markers & Saved Pop-Outs (`705b50e`)
+- Added persistent quantity-weighted **`buyStats[itemID]`** (with one-time backfill from existing `SweepDB.ledger` `BUY` entries).
+- Added sky-blue **`Avg Buy`** line + **`B <price>`** pill tag (4-tag anti-overlap across `F`, `M`, `S`, `B`) and true net flip spread in chart footer.
+- Added **`SMA`** (5-period moving average overlay) toggle, **`Mkrs`** (`B`/`S` execution markers on candles) toggle, and **`Keep`** toggle to save & restore pop-out chart layouts across `/reload`.
+
+### Step 3: POST Scrolling, `Post Next`, Undercut Scanner & Quick Cancel (`ca6b3d3`)
+- Added mousewheel scrolling on the **POST** tab (no 10-item cap).
+- Added **`Post Next`** one-click posting button and **`Undercuts`** scanner (`QueryOwnedAuctions` / `OWNED_AUCTIONS_UPDATED`) displaying active listing count/value, `[UC]` badges, and one-click **`Cxl`** cancel buttons.
+
+### Step 4: Per-Item Profit Leaderboard & CSV Export (`d3ce3cf`)
+- Added **`Items`** toggle inside **`PROGRESS`** showing a sortable per-item profitability leaderboard (`Profit`, `ROI`, `Qty`, `Spread`).
+- Added reusable copy/paste modal (`P.ShowTextModal`) and **`Export CSV`** buttons for Ledger transactions, Gold history, and the Leaderboard.
+
+### Step 5: Groups, Sorting, Quick Actions, Import/Export, Minimap & Scale (`03c2993`)
+- Added **`Group`** field in Item Settings, **`sort:`** cycle button (`manual` / `discount` / `hit` / `name`) in the watchlist header, and right-click quick actions menu (`Settings`, `Open Chart`, `Pop Out Chart`, `Pause/Enable Item`, `Remove`).
+- Added **`TOOLS`** header button & popup for **Gold Reserve**, **Session Cap**, **Floor Drift %**, **UI Scale**, **Adaptive Priority Scan**, **Watchlist Groups** toggle, and **`SWEEP1` / Auctionator Import & Export**.
+- Added draggable **Minimap button** (`SweepMinimapButton`: left-click console, right-click Ledger).
+- Added slash commands: `/sweep tools`, `/sweep export`, `/sweep import`, `/sweep scale`, `/sweep reserve`, `/sweep cap`, and `/sweep group`.
+
+---
+
 ## 2026-12-27 — Avg Sell Price Line on Candlestick Charts
 
 ### New Features
