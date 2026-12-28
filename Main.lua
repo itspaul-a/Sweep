@@ -59,6 +59,7 @@ local EVENTS = {
     "AUCTION_HOUSE_AUCTION_CREATED",
     "AUCTION_HOUSE_SHOW_ERROR",
     "UI_ERROR_MESSAGE",
+    "OWNED_AUCTIONS_UPDATED",
     "BAG_UPDATE_DELAYED",
     "PLAYER_SOFT_INTERACT_CHANGED",
     "PLAYER_ENTERING_WORLD",
@@ -126,6 +127,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
 
     elseif event == "UI_ERROR_MESSAGE" then
         E.OnUIErrorMessage(arg1, arg2)
+
+    elseif event == "OWNED_AUCTIONS_UPDATED" then
+        E.OnOwnedAuctionsUpdated()
 
     elseif event == "BAG_UPDATE_DELAYED" then
         E.MarkBagsDirty()

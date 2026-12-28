@@ -24,6 +24,9 @@ E.pendingPost = nil      -- { itemID, name, qty, unitPrice, totalPrice, floor, t
 E.pendingBrowseQuery = nil
 E.deferAutoScanUntil = 0
 E.browseListeners = {}
+E.ownedAuctions = {}
+E.ownedByItem = {}
+E.ownedScannedAt = nil
 E.bagsDirty = true
 E.bagPostCache = nil
 E.mailboxInRange = false
@@ -1447,6 +1450,117 @@ function E.OnUIErrorMessage(_, errMsg)
         errMsg = nil
     end
     E.OnAuctionHouseError(errMsg)
+end
+
+function E.PostNextCandidate()
+    local cands = E.GetBagPostCandidates()
+    for _, cand in ipairs(cands) do
+        if cand and cand.postPrice and cand.postPrice > 0 then
+            return E.PostCommodity(cand)
+        end
+    end
+    U.Print(U.Colors.near .. "No postable watched commodities ready — scan or set a Floor first.|r")
+    return false
+end
+
+function E.QueryOwnedAuctions()
+    if not E.ahOpen or not C_AuctionHouse or not C_AuctionHouse.QueryOwnedAuctions then
+        U.Print(U.Colors.lost .. "Open the Auction House to check undercuts.|r")
+        return false
+    end
+    if C_AuctionHouse.IsThrottledMessageSystemReady then
+        E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
+    end
+    if not E.throttleReady then
+        U.Print(U.Colors.near .. "Auction House is throttled — wait a moment and try again.|r")
+        return false
+    end
+    local ok = pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+    if ok then
+        E.statusText = "Checking owned auctions for undercuts..."
+        FireUpdate()
+    end
+    return ok
+end
+
+function E.OnOwnedAuctionsUpdated()
+    if not C_AuctionHouse or not C_AuctionHouse.GetNumOwnedAuctions then return end
+    local num = C_AuctionHouse.GetNumOwnedAuctions() or 0
+    local byItem = {}
+    local list = {}
+    local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
+
+    for i = 1, num do
+        local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
+        if info and info.itemKey and info.itemKey.itemID and info.status ~= soldStatus then
+            local id = info.itemKey.itemID
+            local qty = tonumber(info.quantity) or 0
+            local unit = tonumber(info.buyoutAmount) or 0
+            local canCancel = (C_AuctionHouse.CanCancelAuction and info.auctionID)
+                and (select(2, pcall(C_AuctionHouse.CanCancelAuction, info.auctionID)) and true or false)
+                or false
+            list[#list + 1] = info
+            local rec = byItem[id]
+            if not rec then
+                rec = { count = 0, qty = 0, totalVal = 0, lowestOwned = 0, undercutID = nil, canCancel = false }
+                byItem[id] = rec
+            end
+            rec.count = rec.count + 1
+            rec.qty = rec.qty + qty
+            rec.totalVal = rec.totalVal + (unit * qty)
+            if unit > 0 and (rec.lowestOwned == 0 or unit < rec.lowestOwned) then
+                rec.lowestOwned = unit
+            end
+            local st = E.GetItemState(id)
+            if st.lastLow and st.lastLow > 0 and unit > st.lastLow then
+                if canCancel and not rec.undercutID then
+                    rec.undercutID = info.auctionID
+                    rec.canCancel = true
+                end
+                rec.isUndercut = true
+            end
+        end
+    end
+
+    E.ownedAuctions = list
+    E.ownedByItem = byItem
+    E.ownedScannedAt = U.Now()
+    local activeCount, totalVal, undercutCount = E.GetOwnedSummary()
+    E.statusText = string.format("Owned: %d active (%s) — %d undercut.",
+        activeCount, U.FormatMoneyShort(totalVal), undercutCount)
+    FireUpdate()
+end
+
+function E.GetOwnedSummary()
+    local activeCount, totalVal, undercutCount = 0, 0, 0
+    for _, rec in pairs(E.ownedByItem or {}) do
+        activeCount = activeCount + (rec.count or 0)
+        totalVal = totalVal + (rec.totalVal or 0)
+        if rec.isUndercut then
+            undercutCount = undercutCount + 1
+        end
+    end
+    return activeCount, totalVal, undercutCount
+end
+
+function E.CancelOwnedAuction(auctionID)
+    if not E.ahOpen or not auctionID or not C_AuctionHouse or not C_AuctionHouse.CancelAuction then
+        return false
+    end
+    if C_AuctionHouse.IsThrottledMessageSystemReady then
+        E.throttleReady = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false
+    end
+    if not E.throttleReady then
+        U.Print(U.Colors.near .. "Auction House is throttled — wait a moment.|r")
+        return false
+    end
+    local ok = pcall(C_AuctionHouse.CancelAuction, auctionID)
+    if ok then
+        E.statusText = "Canceling undercut auction..."
+        E.bagsDirty = true
+        FireUpdate()
+    end
+    return ok
 end
 
 function E.GetButtonInfo()

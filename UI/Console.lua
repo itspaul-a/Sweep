@@ -476,17 +476,18 @@ function Con.Build()
 
     local postSub = T.CreateText(postBody, 9, { 0.74, 0.66, 0.54, 1 }, "LEFT", "MIDDLE")
     postSub:SetPoint("TOPLEFT", 12, -26)
-    postSub:SetWidth(440)
-    postSub:SetText("Copper precision. Posts at low minus undercut (or Floor).")
+    postSub:SetWidth(445)
+    postSub:SetText("Copper precision. Scroll wheel to view more items.")
+    f.postSub = postSub
 
     local DURATION_LABELS = { [1] = "12h", [2] = "24h", [3] = "48h" }
 
-    local refreshPostBtn = T.CreateButton(postBody, "Refresh Bags", 94, 22, "gold")
+    local refreshPostBtn = T.CreateButton(postBody, "Refresh", 60, 22, "gold")
     refreshPostBtn:SetPoint("TOPRIGHT", -12, -10)
     refreshPostBtn:SetScript("OnClick", function() Con.RefreshPostPanel(true) end)
 
-    local durBtn = T.CreateButton(postBody, DURATION_LABELS[2], 42, 22, "default")
-    durBtn:SetPoint("RIGHT", refreshPostBtn, "LEFT", -6, 0)
+    local durBtn = T.CreateButton(postBody, DURATION_LABELS[2], 38, 22, "default")
+    durBtn:SetPoint("RIGHT", refreshPostBtn, "LEFT", -5, 0)
     durBtn:SetScript("OnClick", function()
         if not C.db then return end
         local d = (tonumber(C.db.defaults.postDuration) or 2)
@@ -496,8 +497,8 @@ function Con.Build()
     end)
     f.postDurBtn = durBtn
 
-    local undercutBox = T.CreateInput(postBody, 56, 22, "0c")
-    undercutBox:SetPoint("RIGHT", durBtn, "LEFT", -6, 0)
+    local undercutBox = T.CreateInput(postBody, 48, 22, "0c")
+    undercutBox:SetPoint("RIGHT", durBtn, "LEFT", -5, 0)
     local function SaveUndercut()
         if not C.db then return end
         local val = U.ParseMoneyInput(undercutBox:GetText())
@@ -513,6 +514,25 @@ function Con.Build()
     local undercutLbl = T.CreateText(postBody, 9, { 0.80, 0.72, 0.58, 1 }, "RIGHT", "MIDDLE")
     undercutLbl:SetPoint("RIGHT", undercutBox, "LEFT", -4, 0)
     undercutLbl:SetText("Cut:")
+
+    local undercutScanBtn = T.CreateButton(postBody, "Undercuts", 68, 22, "default")
+    undercutScanBtn:SetPoint("RIGHT", undercutLbl, "LEFT", -6, 0)
+    undercutScanBtn:SetScript("OnClick", function() E.QueryOwnedAuctions() end)
+    f.undercutScanBtn = undercutScanBtn
+
+    local postNextBtn = T.CreateButton(postBody, "Post Next", 68, 22, "green")
+    postNextBtn:SetPoint("RIGHT", undercutScanBtn, "LEFT", -5, 0)
+    postNextBtn:SetScript("OnClick", function() E.PostNextCandidate() end)
+    f.postNextBtn = postNextBtn
+
+    f.postOffset = 0
+    postBody:EnableMouseWheel(true)
+    postBody:SetScript("OnMouseWheel", function(_, delta)
+        local cands = E.GetBagPostCandidates()
+        local maxRow = math.max(0, math.ceil((#cands - POST_ROWS) / 2))
+        f.postOffset = math.max(0, math.min(maxRow, (f.postOffset or 0) - delta))
+        Con.RefreshPostPanel()
+    end)
 
     f.postRows = {}
     for i = 1, POST_ROWS do
@@ -557,6 +577,16 @@ function Con.Build()
             end
         end)
         row.scanBtn = scanBtn
+
+        local cancelBtn = T.CreateButton(row, "Cxl", 34, 24, "red")
+        cancelBtn:SetPoint("RIGHT", scanBtn, "LEFT", -4, 0)
+        cancelBtn:SetScript("OnClick", function()
+            if row.undercutID then
+                E.CancelOwnedAuction(row.undercutID)
+            end
+        end)
+        cancelBtn:Hide()
+        row.cancelBtn = cancelBtn
 
         row:Hide()
         f.postRows[i] = row
@@ -886,16 +916,45 @@ function Con.RefreshPostPanel(forceBags)
     local candidates = E.GetBagPostCandidates(forceBags)
     f.postEmpty:SetShown(#candidates == 0)
 
+    if f.postSub then
+        if E.ownedScannedAt then
+            local ac, tv, uc = E.GetOwnedSummary()
+            local ucCol = uc > 0 and U.Colors.lost or U.Colors.hit
+            f.postSub:SetText(string.format("Active: %d (%s)  ·  %s%d undercut%s  ·  %d in bags",
+                ac, U.FormatMoneyShort(tv), ucCol, uc, U.Colors.endc, #candidates))
+        else
+            f.postSub:SetText(string.format("Copper precision. %d item%s in bags (scroll for more).",
+                #candidates, #candidates == 1 and "" or "s"))
+        end
+    end
+
+    local maxOff = math.max(0, math.ceil((#candidates - POST_ROWS) / 2))
+    f.postOffset = math.max(0, math.min(maxOff, f.postOffset or 0))
+    local startIdx = (f.postOffset * 2) + 1
+
     local busyPosting = E.pendingPost ~= nil
+    if f.postNextBtn then
+        f.postNextBtn:SetEnabled(E.ahOpen and not busyPosting and #candidates > 0)
+    end
     for i = 1, POST_ROWS do
         local row = f.postRows[i]
-        local cand = candidates[i]
+        local cand = candidates[startIdx + i - 1]
         if cand then
             row.candidate = cand
+            local owned = E.ownedByItem and E.ownedByItem[cand.itemID] or nil
+            local showCxl = owned and owned.canCancel and owned.undercutID ~= nil
+            row.undercutID = showCxl and owned.undercutID or nil
+            row.cancelBtn:SetShown(showCxl and true or false)
+            row.name:SetWidth(showCxl and 184 or 224)
+            row.info:SetWidth(showCxl and 184 or 224)
+
             row.icon:SetTexture(cand.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             local nm = cand.name or ("#" .. cand.itemID)
             if cand.tag and cand.tag ~= "" then
                 nm = nm .. " " .. U.Colors.tag .. cand.tag .. U.Colors.endc
+            end
+            if owned and owned.isUndercut then
+                nm = nm .. " " .. U.Colors.lost .. "[UC]" .. U.Colors.endc
             end
             row.name:SetText(nm .. U.Colors.textDim .. "  x" .. cand.qty .. U.Colors.endc)
             if cand.postPrice and cand.postPrice > 0 then
