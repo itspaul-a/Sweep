@@ -209,12 +209,15 @@ local function SetActiveTab(f, tabKey)
     f.tabChart:SetActive(tabKey == "chart")
 
     f.historyPanel:SetShown(tabKey == "history")
-    f.progressPanel:SetShown(tabKey == "progress")
+    f.progressPanel:SetShown(tabKey == "progress" and not f.showLeaderboard)
+    if f.leaderboardPanel then
+        f.leaderboardPanel:SetShown(tabKey == "progress" and f.showLeaderboard == true)
+    end
     f.bestPanel:SetShown(tabKey == "best")
     f.goldPanel:SetShown(tabKey == "gold")
     f.chartPanel:SetShown(tabKey == "chart")
 
-    local showRange = (tabKey == "progress" or tabKey == "gold")
+    local showRange = ((tabKey == "progress" and not f.showLeaderboard) or tabKey == "gold")
     for _, btn in pairs(f.rangeBtns) do
         btn:SetShown(showRange)
     end
@@ -225,25 +228,29 @@ local function SetActiveTab(f, tabKey)
         btn:SetShown(tabKey == "chart")
     end
 
+    if f.botDiv then f.botDiv:Show() end
+    if f.leaderboardBtn then
+        f.leaderboardBtn:SetShown(tabKey == "progress")
+        f.leaderboardBtn:SetActive(f.showLeaderboard == true)
+    end
+    if f.exportCsvBtn then
+        f.exportCsvBtn:SetShown(tabKey == "history" or tabKey == "progress" or tabKey == "gold")
+    end
+
     if tabKey == "history" then
         f.clearBtn.label:SetText("Clear Log")
         f.clearBtn:Show()
-        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "best" then
         f.clearBtn.label:SetText("Reset Stats")
         f.clearBtn:Show()
-        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "gold" then
         f.clearBtn.label:SetText("Reset Gold")
         f.clearBtn:Show()
-        if f.botDiv then f.botDiv:Show() end
     elseif tabKey == "chart" then
         f.clearBtn.label:SetText("Clear Chart")
         f.clearBtn:Show()
-        if f.botDiv then f.botDiv:Show() end
     else
         f.clearBtn:Hide()
-        if f.botDiv then f.botDiv:Hide() end
     end
 
     P.RefreshLedger()
@@ -1298,6 +1305,210 @@ local function BuildChartPanel(parent, hostState, opts)
     return p
 end
 
+-- Reusable multi-line copy/paste modal (CSV export & watchlist import/export)
+local textModal
+function P.ShowTextModal(titleText, bodyText, anchor, applyLabel, onApply)
+    if not textModal then
+        local f = CreateFrame("Frame", "SweepTextModalFrame", UIParent, "BackdropTemplate")
+        f:SetSize(480, 296)
+        f:SetFrameStrata("FULLSCREEN_DIALOG")
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+        f:SetClampedToScreen(true)
+        T.ApplyOuterFrame(f)
+
+        f.title = T.CreateText(f, 13, { 1.00, 0.84, 0.36, 1 }, "LEFT", "MIDDLE")
+        f.title:SetPoint("TOPLEFT", 16, -14)
+        f.title:SetWidth(410)
+
+        local closeBtn = T.CreateButton(f, "X", 22, 20, "default")
+        closeBtn:SetPoint("TOPRIGHT", -12, -12)
+        closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+        local hint = T.CreateText(f, 9, { 0.76, 0.70, 0.58, 1 }, "LEFT", "MIDDLE")
+        hint:SetPoint("TOPLEFT", 16, -38)
+        hint:SetWidth(448)
+        f.hint = hint
+
+        local boxFrame = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        boxFrame:SetPoint("TOPLEFT", 14, -56)
+        boxFrame:SetSize(452, 194)
+        T.ApplyBox(boxFrame, { 0.05, 0.038, 0.025, 0.98 }, U.Colors.borderSoft, T.ROW_BACKDROP)
+
+        local scroll = CreateFrame("ScrollFrame", "SweepTextModalScroll", boxFrame, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 6, -6)
+        scroll:SetPoint("BOTTOMRIGHT", -24, 6)
+
+        local edit = CreateFrame("EditBox", nil, scroll)
+        edit:SetMultiLine(true)
+        edit:SetAutoFocus(false)
+        edit:SetFont(T.FONT, 9, "")
+        edit:SetTextColor(0.95, 0.90, 0.78, 1)
+        edit:SetWidth(416)
+        edit:SetScript("OnEscapePressed", function() f:Hide() end)
+        scroll:SetScrollChild(edit)
+        f.edit = edit
+
+        local selectBtn = T.CreateButton(f, "Select All", 90, 22, "gold")
+        selectBtn:SetPoint("BOTTOMLEFT", 14, 12)
+        selectBtn:SetScript("OnClick", function()
+            f.edit:SetFocus()
+            f.edit:HighlightText()
+        end)
+
+        local applyBtn = T.CreateButton(f, "Import", 96, 22, "green")
+        applyBtn:SetPoint("BOTTOMRIGHT", -14, 12)
+        applyBtn:SetScript("OnClick", function()
+            if f._onApply then
+                f._onApply(f.edit:GetText() or "")
+            end
+            f:Hide()
+        end)
+        f.applyBtn = applyBtn
+
+        f:Hide()
+        textModal = f
+    end
+
+    textModal.title:SetText(titleText or "SWEEP")
+    textModal.edit:SetText(bodyText or "")
+    textModal._onApply = onApply
+    if applyLabel and onApply then
+        textModal.hint:SetText("Paste data below and click " .. applyLabel .. ".")
+        textModal.applyBtn.label:SetText(applyLabel)
+        textModal.applyBtn:Show()
+    else
+        textModal.hint:SetText("Press Ctrl+C / Cmd+C to copy.")
+        textModal.applyBtn:Hide()
+    end
+
+    textModal:ClearAllPoints()
+    if anchor then
+        textModal:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+    else
+        textModal:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    end
+    textModal:Show()
+    textModal:Raise()
+    textModal.edit:SetFocus()
+    textModal.edit:HighlightText()
+end
+
+-- Per-Item Profit Leaderboard sub-panel inside PROGRESS tab
+local LB_ROWS = 15
+local function BuildLeaderboardPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 14, -72)
+    p:SetSize(532, 326)
+    p:Hide()
+
+    p.sortBy = "profit"
+    p.offset = 0
+
+    local sortHdr = T.CreateText(p, 9, { 0.88, 0.76, 0.44, 1 }, "LEFT", "MIDDLE")
+    sortHdr:SetPoint("TOPLEFT", 2, -3)
+    sortHdr:SetText("PER-ITEM PROFIT LEADERBOARD")
+
+    p.sortBtns = {}
+    local sorts = {
+        { key = "spread", label = "Spread", w = 52 },
+        { key = "qty",    label = "Qty",    w = 38 },
+        { key = "roi",    label = "ROI",    w = 38 },
+        { key = "profit", label = "Profit", w = 48 },
+    }
+    local prev = nil
+    for _, s in ipairs(sorts) do
+        local b = T.CreateToggleButton(p, s.label, s.w, 18)
+        if not prev then
+            b:SetPoint("TOPRIGHT", 0, 0)
+        else
+            b:SetPoint("RIGHT", prev, "LEFT", -3, 0)
+        end
+        b:SetScript("OnClick", function()
+            p.sortBy = s.key
+            p.offset = 0
+            P.RefreshLedger()
+        end)
+        p.sortBtns[s.key] = b
+        prev = b
+    end
+
+    local hdr = CreateFrame("Frame", nil, p, "BackdropTemplate")
+    hdr:SetPoint("TOPLEFT", 0, -22)
+    hdr:SetSize(532, 20)
+    T.ApplyBox(hdr, { 0.16, 0.115, 0.072, 0.96 }, U.Colors.border, T.ROW_BACKDROP)
+
+    local c1 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "LEFT");  c1:SetPoint("LEFT", 8, 0);   c1:SetWidth(166); c1:SetText("ITEM")
+    local c2 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c2:SetPoint("LEFT", 176, 0); c2:SetWidth(54);  c2:SetText("BOUGHT")
+    local c3 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c3:SetPoint("LEFT", 232, 0); c3:SetWidth(66);  c3:SetText("AVG BUY")
+    local c4 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c4:SetPoint("LEFT", 300, 0); c4:SetWidth(66);  c4:SetText("AVG SELL")
+    local c5 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c5:SetPoint("LEFT", 368, 0); c5:SetWidth(52);  c5:SetText("ROI")
+    local c6 = T.CreateText(hdr, 8, { 0.92, 0.76, 0.42, 1 }, "RIGHT"); c6:SetPoint("LEFT", 422, 0); c6:SetWidth(100); c6:SetText("NET PROFIT")
+
+    p.rows = {}
+    for i = 1, LB_ROWS do
+        local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
+        row:SetPoint("TOPLEFT", 0, -44 - (i - 1) * 18)
+        row:SetSize(532, 17)
+        if i % 2 == 0 then
+            T.ApplyBox(row, { 0.125, 0.092, 0.060, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        else
+            T.ApplyBox(row, { 0.092, 0.068, 0.044, 0.88 }, { 0.34, 0.26, 0.15, 0.55 }, T.ROW_BACKDROP)
+        end
+        row.item   = T.CreateText(row, 9, nil, "LEFT");  row.item:SetPoint("LEFT", 8, 0);    row.item:SetWidth(166)
+        row.qty    = T.CreateText(row, 9, nil, "RIGHT"); row.qty:SetPoint("LEFT", 176, 0);   row.qty:SetWidth(54)
+        row.buy    = T.CreateText(row, 9, nil, "RIGHT"); row.buy:SetPoint("LEFT", 232, 0);   row.buy:SetWidth(66)
+        row.sell   = T.CreateText(row, 9, nil, "RIGHT"); row.sell:SetPoint("LEFT", 300, 0);  row.sell:SetWidth(66)
+        row.roi    = T.CreateText(row, 9, nil, "RIGHT"); row.roi:SetPoint("LEFT", 368, 0);   row.roi:SetWidth(52)
+        row.profit = T.CreateText(row, 9, nil, "RIGHT"); row.profit:SetPoint("LEFT", 422, 0); row.profit:SetWidth(100)
+        p.rows[i] = row
+    end
+
+    p.empty = T.CreateText(p, 10, { 0.72, 0.65, 0.52, 1 }, "CENTER", "MIDDLE")
+    p.empty:SetPoint("CENTER", 0, -10)
+    p.empty:SetText("Buy or post items to rank profitability.")
+
+    p:EnableMouseWheel(true)
+    p:SetScript("OnMouseWheel", function(_, delta)
+        local list = C.GetItemLeaderboard(p.sortBy)
+        local maxOff = math.max(0, #list - LB_ROWS)
+        p.offset = math.max(0, math.min(maxOff, p.offset - delta * 2))
+        P.RefreshLedger()
+    end)
+
+    return p
+end
+
+local function RefreshLeaderboardTab(f)
+    local p = f.leaderboardPanel
+    if not p then return end
+    for k, btn in pairs(p.sortBtns) do
+        btn:SetActive(p.sortBy == k)
+    end
+    local list = C.GetItemLeaderboard(p.sortBy)
+    p.empty:SetShown(#list == 0)
+
+    for i = 1, LB_ROWS do
+        local row = p.rows[i]
+        local r = list[i + p.offset]
+        if r then
+            row.item:SetText(U.Colors.text .. r.name .. U.Colors.endc)
+            row.qty:SetText(tostring(r.boughtQty))
+            row.buy:SetText(r.avgBuy > 0 and ("|cff5bbcff" .. U.FormatMoneyShort(r.avgBuy) .. "|r") or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            row.sell:SetText(r.avgSell > 0 and (U.Colors.post .. U.FormatMoneyShort(r.avgSell) .. U.Colors.endc) or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            local pc = r.estProfit >= 0 and U.Colors.hit or U.Colors.lost
+            row.roi:SetText(r.spent > 0 and (pc .. U.FormatPct(r.roi, true) .. U.Colors.endc) or (U.Colors.textMute .. "-" .. U.Colors.endc))
+            row.profit:SetText(pc .. (r.estProfit >= 0 and "+" or "") .. U.FormatMoneyShort(r.estProfit) .. U.Colors.endc)
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+end
+
 function P.ShowLedgerTab(anchor, tabKey)
     if not ledgerFrame then
         P.ToggleLedger(anchor)
@@ -1369,6 +1580,28 @@ function P.ToggleLedger(anchor)
             end)
         end)
         f.clearBtn = clearBtn
+
+        local exportCsvBtn = T.CreateButton(f, "Export CSV", 78, 20, "default")
+        exportCsvBtn:SetPoint("BOTTOMRIGHT", -14, 12)
+        exportCsvBtn:SetScript("OnClick", function()
+            if f.activeTab == "gold" then
+                P.ShowTextModal("Export Gold CSV", C.ExportGoldCSV(), f)
+            elseif f.activeTab == "progress" and f.showLeaderboard then
+                P.ShowTextModal("Export Leaderboard CSV", C.ExportLeaderboardCSV(), f)
+            else
+                P.ShowTextModal("Export Ledger CSV", C.ExportLedgerCSV(), f)
+            end
+        end)
+        f.exportCsvBtn = exportCsvBtn
+
+        local lbBtn = T.CreateToggleButton(f, "Items", 56, 20)
+        lbBtn:SetPoint("BOTTOMLEFT", 14, 12)
+        lbBtn:SetScript("OnClick", function()
+            f.showLeaderboard = not f.showLeaderboard
+            SetActiveTab(f, "progress")
+        end)
+        lbBtn:Hide()
+        f.leaderboardBtn = lbBtn
 
         local div = T.CreateDivider(f, false, 1)
         div:SetPoint("TOPLEFT", 14, -38)
@@ -1464,6 +1697,7 @@ function P.ToggleLedger(anchor)
         -- Sub-panels
         f.historyPanel = BuildHistoryPanel(f)
         f.progressPanel = BuildProgressPanel(f)
+        f.leaderboardPanel = BuildLeaderboardPanel(f)
         f.bestPanel = BuildBestTimesPanel(f)
         f.goldPanel = BuildGoldPanel(f)
         f.chartPanel = BuildChartPanel(f, f)
@@ -2623,7 +2857,11 @@ function P.RefreshLedger()
     end
 
     if f.activeTab == "progress" then
-        RefreshProgressTab(f)
+        if f.showLeaderboard and f.leaderboardPanel then
+            RefreshLeaderboardTab(f)
+        else
+            RefreshProgressTab(f)
+        end
     elseif f.activeTab == "best" then
         RefreshBestTimesTab(f)
     elseif f.activeTab == "gold" then

@@ -707,6 +707,157 @@ function C.GetPopoutLayouts()
     return C.db.chartPopouts
 end
 
+-- ============================================================================
+-- Per-Item Profit Leaderboard & CSV Export Helpers
+-- ============================================================================
+
+function C.GetItemLeaderboard(sortBy)
+    sortBy = sortBy or "profit" -- "profit" | "roi" | "qty" | "spread"
+    if not C.db then return {} end
+
+    local map = {}
+    local function Ensure(id, name)
+        local r = map[id]
+        if not r then
+            local entry = C.GetItemEntry(id)
+            local known = C.db.knownItems and C.db.knownItems[id]
+            r = {
+                itemID = id,
+                name = name or (entry and entry.name) or (known and known.name) or ("Item #" .. id),
+                boughtQty = 0,
+                soldQty = 0,
+                spent = 0,
+                estProfit = 0,
+                buys = 0,
+                posts = 0,
+                avgBuy = 0,
+                avgSell = 0,
+                netSpread = 0,
+                roi = 0,
+            }
+            map[id] = r
+        elseif name and r.name:match("^Item #") then
+            r.name = name
+        end
+        return r
+    end
+
+    for _, rec in ipairs(C.db.ledger or {}) do
+        if rec.itemID then
+            local r = Ensure(rec.itemID, rec.name)
+            if rec.kind == "BUY" then
+                r.boughtQty = r.boughtQty + (rec.qty or 0)
+                r.spent = r.spent + (rec.totalPrice or 0)
+                r.estProfit = r.estProfit + (rec.estProfit or 0)
+                r.buys = r.buys + 1
+            elseif rec.kind == "POST" then
+                r.soldQty = r.soldQty + (rec.qty or 0)
+                r.posts = r.posts + 1
+            end
+        end
+    end
+
+    for id in pairs(C.db.buyStats or {}) do Ensure(id) end
+    for id in pairs(C.db.sellStats or {}) do Ensure(id) end
+
+    local list = {}
+    for id, r in pairs(map) do
+        local bAvg, bQty = C.GetAvgBuyPrice(id)
+        local sAvg, sQty = C.GetAvgSellPrice(id)
+        r.avgBuy = bAvg
+        r.avgSell = sAvg
+        if bQty > r.boughtQty then r.boughtQty = bQty end
+        if sQty > r.soldQty then r.soldQty = sQty end
+        r.roi = r.spent > 0 and (r.estProfit / r.spent) or 0
+        r.netSpread = (bAvg > 0 and sAvg > 0) and (math.floor(sAvg * 0.95 + 0.5) - bAvg) or 0
+        if r.boughtQty > 0 or r.soldQty > 0 or r.buys > 0 or r.posts > 0 then
+            list[#list + 1] = r
+        end
+    end
+
+    table.sort(list, function(a, b)
+        if sortBy == "roi" then
+            if a.roi ~= b.roi then return a.roi > b.roi end
+        elseif sortBy == "qty" then
+            if a.boughtQty ~= b.boughtQty then return a.boughtQty > b.boughtQty end
+        elseif sortBy == "spread" then
+            if a.netSpread ~= b.netSpread then return a.netSpread > b.netSpread end
+        else
+            if a.estProfit ~= b.estProfit then return a.estProfit > b.estProfit end
+        end
+        return a.name:lower() < b.name:lower()
+    end)
+
+    return list
+end
+
+local function CsvEscape(s)
+    s = tostring(s or "")
+    if s:find("[\",%\n]") then
+        return "\"" .. s:gsub("\"", "\"\"") .. "\""
+    end
+    return s
+end
+
+function C.ExportLedgerCSV()
+    local lines = { "timestamp,date,kind,itemID,name,qty,unitPrice,totalPrice,floor,estProfit,tag" }
+    for _, r in ipairs((C.db and C.db.ledger) or {}) do
+        local ts = r.ts or 0
+        lines[#lines + 1] = table.concat({
+            tostring(ts),
+            U.DateKey(ts),
+            CsvEscape(r.kind),
+            tostring(r.itemID or ""),
+            CsvEscape(r.name),
+            tostring(r.qty or 0),
+            tostring(r.unitPrice or 0),
+            tostring(r.totalPrice or 0),
+            tostring(r.floor or 0),
+            tostring(r.estProfit or 0),
+            CsvEscape(r.tag),
+        }, ",")
+    end
+    return table.concat(lines, "\n")
+end
+
+function C.ExportGoldCSV()
+    local gp = C.GetGoldProgress(0)
+    local lines = { "date,open,close,high,low,earned,spent,net" }
+    for _, d in ipairs(gp.days or {}) do
+        lines[#lines + 1] = table.concat({
+            d.dateKey,
+            tostring(d.open or 0),
+            tostring(d.close or 0),
+            tostring(d.high or 0),
+            tostring(d.low or 0),
+            tostring(d.earned or 0),
+            tostring(d.spent or 0),
+            tostring(d.net or 0),
+        }, ",")
+    end
+    return table.concat(lines, "\n")
+end
+
+function C.ExportLeaderboardCSV()
+    local list = C.GetItemLeaderboard("profit")
+    local lines = { "itemID,name,boughtQty,soldQty,spent,estProfit,roiPct,avgBuy,avgSell,netSpread" }
+    for _, r in ipairs(list) do
+        lines[#lines + 1] = table.concat({
+            tostring(r.itemID),
+            CsvEscape(r.name),
+            tostring(r.boughtQty),
+            tostring(r.soldQty),
+            tostring(r.spent),
+            tostring(r.estProfit),
+            string.format("%.1f", r.roi * 100),
+            tostring(r.avgBuy),
+            tostring(r.avgSell),
+            tostring(r.netSpread),
+        }, ",")
+    end
+    return table.concat(lines, "\n")
+end
+
 function C.GetPriceCandles(itemID, tf, maxCount)
     tf = tf or "15M"
     maxCount = maxCount or 32
