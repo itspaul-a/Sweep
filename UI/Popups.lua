@@ -171,8 +171,37 @@ local function AttachBarHover(barFrame, tooltipFn)
     end)
 end
 
+local function DisarmClearConfirm(btn)
+    if not btn then return end
+    btn._confirmArmed = false
+    if btn._baseLabel then
+        btn.label:SetText(btn._baseLabel)
+    end
+end
+
+local function ArmOrRunClear(btn, actionFn)
+    if not btn._confirmArmed then
+        btn._confirmArmed = true
+        btn._baseLabel = btn.label:GetText()
+        btn.label:SetText("Confirm?")
+        if C_Timer and C_Timer.After then
+            local stamp = U.Now()
+            btn._confirmStamp = stamp
+            C_Timer.After(3.0, function()
+                if btn._confirmArmed and btn._confirmStamp == stamp then
+                    DisarmClearConfirm(btn)
+                end
+            end)
+        end
+        return
+    end
+    DisarmClearConfirm(btn)
+    actionFn()
+end
+
 local function SetActiveTab(f, tabKey)
     f.activeTab = tabKey
+    DisarmClearConfirm(f.clearBtn)
     f.tabHistory:SetActive(tabKey == "history")
     f.tabProgress:SetActive(tabKey == "progress")
     f.tabBest:SetActive(tabKey == "best")
@@ -1217,18 +1246,20 @@ function P.ToggleLedger(anchor)
 
         local clearBtn = T.CreateButton(f, "Clear Log", 80, 20, "red")
         clearBtn:SetPoint("BOTTOMLEFT", 14, 12)
-        clearBtn:SetScript("OnClick", function()
-            if f.activeTab == "best" then
-                C.ClearTimeStats()
-            elseif f.activeTab == "gold" then
-                C.ClearGoldHistory()
-            elseif f.activeTab == "chart" then
-                local id = f.chartItemID or E.GetDisplayItemID()
-                if id then C.ClearPriceCandles(id) end
-            else
-                C.ClearLedger()
-            end
-            P.RefreshLedger()
+        clearBtn:SetScript("OnClick", function(self)
+            ArmOrRunClear(self, function()
+                if f.activeTab == "best" then
+                    C.ClearTimeStats()
+                elseif f.activeTab == "gold" then
+                    C.ClearGoldHistory()
+                elseif f.activeTab == "chart" then
+                    local id = f.chartItemID or E.GetDisplayItemID()
+                    if id then C.ClearPriceCandles(id) end
+                else
+                    C.ClearLedger()
+                end
+                P.RefreshLedger()
+            end)
         end)
         f.clearBtn = clearBtn
 
@@ -2315,11 +2346,13 @@ local function AcquirePopoutWindow()
 
     local clearBtn = T.CreateButton(w, "Clear Chart", 74, 20, "red")
     clearBtn:SetPoint("BOTTOMLEFT", 12, 12)
-    clearBtn:SetScript("OnClick", function()
-        if w.chartItemID then
-            C.ClearPriceCandles(w.chartItemID)
-            P.RefreshLedger()
-        end
+    clearBtn:SetScript("OnClick", function(self)
+        ArmOrRunClear(self, function()
+            if w.chartItemID then
+                C.ClearPriceCandles(w.chartItemID)
+                P.RefreshLedger()
+            end
+        end)
     end)
 
     popoutWindows[#popoutWindows + 1] = w

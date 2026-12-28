@@ -19,6 +19,11 @@ local DEFAULT_DB = {
         x = 260,
         y = 40,
         scale = 1.0,
+        restorePopouts = false,
+        showSMA = true,
+        showExecMarkers = true,
+        watchlistSort = "manual",
+        minimapAngle = 220,
     },
     defaults = {
         maxPct = 75,         -- max buy price as % of floor
@@ -31,6 +36,10 @@ local DEFAULT_DB = {
         scanInterval = 0.25, -- minimum seconds between scan attempts once AH ready
         hitTimeout = 20,     -- seconds before an unclicked HIT auto-releases (0 = never)
         confirmTimeout = 20, -- seconds before an unclicked CONFIRM auto-cancels (0 = never)
+        goldReserve = 0,     -- never spend below this copper balance (0 = disabled)
+        sessionSpendCap = 0, -- max copper to spend per session (0 = unlimited)
+        adaptiveScan = true, -- prioritize active/hot items and back off on 0-supply items
+        floorDriftPct = 25,  -- warn when recent market drifts >X% from manual Floor
         postDuration = 2,    -- 1=12h, 2=24h, 3=48h
         postUndercut = 0,    -- copper undercut when posting
         soundOnHit = true,
@@ -46,6 +55,7 @@ local DEFAULT_DB = {
     priceCandles = {},  -- [itemID] = { m15 = {...}, d1 = {...} }
     sellStats = {},     -- [itemID] = { qty, total, posts, lastUnit, lastTs }
     knownItems = {},    -- [itemID] = { name = "...", icon = ..., ts = epoch }
+    chartPopouts = {},  -- saved popout layouts when ui.restorePopouts is enabled
     maxLedger = 500,
     maxDailyDays = 365,
     maxCandles15m = 192, -- ~48h of 15-minute candles per watched item
@@ -85,6 +95,8 @@ function C.Init()
         SweepCharDB = {}
     end
     DeepCopyDefaults(DEFAULT_DB, SweepDB)
+    C.db = SweepDB
+    C.char = SweepCharDB
 
     if #SweepDB.watchlist == 0 and not SweepDB.seeded then
         SweepDB.seeded = true
@@ -100,9 +112,6 @@ function C.Init()
         end
         SweepDB.selectedItemID = DEFAULT_WATCHLIST_SEEDS[1].itemID
     end
-
-    C.db = SweepDB
-    C.char = SweepCharDB
 
     -- Ensure all 24 hour buckets exist
     if type(C.db.hourlyStats) ~= "table" then

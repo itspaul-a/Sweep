@@ -107,6 +107,9 @@ function E.GetItemState(itemID)
             totalQty = 0,
             observedFloor = 0,
             lastResults = nil,
+            emptyStreak = 0,
+            skipCycles = 0,
+            hitCount = 0,
             history = {},       -- array of { kind = "none"|"hit"|"near"|"close", cap = bool, height = 0..1 }
         }
         E.itemStates[itemID] = st
@@ -513,6 +516,46 @@ function E.Release()
     FireUpdate()
 end
 
+function E.GetSpendableGold(rawMoney)
+    local money = rawMoney
+    if money == nil then
+        money = (GetMoney and GetMoney()) or math.huge
+    end
+    if money == math.huge then return math.huge end
+    local reserve = (C.db and C.db.defaults and tonumber(C.db.defaults.goldReserve)) or 0
+    local spendable = math.max(0, money - math.max(0, reserve))
+    local cap = (C.db and C.db.defaults and tonumber(C.db.defaults.sessionSpendCap)) or 0
+    if cap > 0 then
+        local capLeft = math.max(0, cap - (E.session.spent or 0))
+        if capLeft < spendable then
+            spendable = capLeft
+        end
+    end
+    return spendable
+end
+
+function E.GetFloorDrift(entry)
+    if not entry or not entry.manualFloor or entry.manualFloor <= 0 then
+        return nil, false
+    end
+    local threshold = ((C.db and C.db.defaults and tonumber(C.db.defaults.floorDriftPct)) or 25) / 100
+    if threshold <= 0 then return nil, false end
+    local st = E.GetItemState(entry.itemID)
+    local market = 0
+    if C.GetPriceCandles then
+        local series = C.GetPriceCandles(entry.itemID, "1H", 6)
+        if series and #series.candles >= 2 and series.avgClose > 0 then
+            market = series.avgClose
+        end
+    end
+    if market <= 0 and st and st.lastLow and st.lastLow > 0 then
+        market = st.lastLow
+    end
+    if market <= 0 then return nil, false end
+    local ratio = (market - entry.manualFloor) / entry.manualFloor
+    return ratio, (math.abs(ratio) >= threshold)
+end
+
 -- Computes sweep buy quantity & average/total cost across sorted commodity tiers
 function E.EvaluateCommodityResults(entry, results, maxPrice, playerMoney)
     local underMaxQty = 0
@@ -525,7 +568,7 @@ function E.EvaluateCommodityResults(entry, results, maxPrice, playerMoney)
     local nearLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.nearPct / 100)) + 0.5) or 0
     local closeLimit = maxPrice > 0 and math.floor(maxPrice * (1 + (C.db.defaults.closePct / 100)) + 0.5) or 0
     local maxBuyCap = math.max(1, tonumber(entry.maxBuyQty) or C.db.defaults.maxBuyQty or 200)
-    local moneyLeft = playerMoney or (GetMoney and GetMoney() or math.huge)
+    local moneyLeft = E.GetSpendableGold(playerMoney)
 
     for _, r in ipairs(results) do
         local price = tonumber(r.unitPrice or r.price) or 0
@@ -633,6 +676,15 @@ function E.ProcessSearchResults(itemID, results)
     st.lastResults = results
     E.activeItemID = itemID
 
+    -- Adaptive scan backoff: deprioritize empty items slightly so active items scan faster
+    if eval.totalQty == 0 then
+        st.emptyStreak = math.min(6, (st.emptyStreak or 0) + 1)
+        st.skipCycles = math.min(3, math.floor(st.emptyStreak / 2))
+    else
+        st.emptyStreak = 0
+        st.skipCycles = 0
+    end
+
     if eval.lowestPrice > 0 then
         C.RecordPriceSample(itemID, eval.lowestPrice, eval.totalQty, eval.underMaxQty)
     end
@@ -651,6 +703,7 @@ function E.ProcessSearchResults(itemID, results)
     elseif maxPrice > 0 and eval.underMaxQty >= minQty and eval.sweepQty > 0 then
         -- HIT!
         E.session.hits = E.session.hits + 1
+        st.hitCount = (st.hitCount or 0) + 1
         C.RecordHourlyEvent("hits")
         st.lastHitAt = now
         st.lastStatus = "HIT"
@@ -775,7 +828,7 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
     local rawTotal = tonumber(totalPrice) or 0
     local effectiveTotal = rawTotal > 0 and rawTotal or (rawUnit * p.qty)
     local effectiveUnit = (effectiveTotal > 0 and p.qty > 0) and math.ceil(effectiveTotal / p.qty) or rawUnit
-    local money = GetMoney and GetMoney() or math.huge
+    local money = E.GetSpendableGold()
 
     local validQuote = effectiveUnit > 0 and effectiveTotal > 0
     local unitWithinMax = effectiveUnit <= p.maxUnitPrice and (rawUnit <= 0 or rawUnit <= p.maxUnitPrice)
@@ -805,7 +858,12 @@ function E.OnCommodityPriceUpdated(unitPrice, totalPrice)
         if not validQuote then
             reason = "invalid price quote"
         elseif effectiveTotal > money then
-            reason = "not enough gold"
+            local cap = (C.db and C.db.defaults and tonumber(C.db.defaults.sessionSpendCap)) or 0
+            if cap > 0 and (E.session.spent or 0) + effectiveTotal > cap then
+                reason = "session spend cap reached"
+            else
+                reason = "reserve/gold limit"
+            end
         else
             local badUnit = (rawUnit > p.maxUnitPrice) and rawUnit or effectiveUnit
             reason = "price jumped to " .. U.FormatMoneyShort(badUnit)
@@ -989,8 +1047,25 @@ function E.SendNextScan(forceItemID)
             E.statusText = "No watchlist items enabled."
             return false
         end
-        E.scanIndex = (E.scanIndex % #enabled) + 1
-        targetEntry = enabled[E.scanIndex]
+        local adaptive = C.db and C.db.defaults and C.db.defaults.adaptiveScan ~= false
+        if adaptive and #enabled > 1 then
+            local picked = nil
+            for _ = 1, #enabled do
+                E.scanIndex = (E.scanIndex % #enabled) + 1
+                local cand = enabled[E.scanIndex]
+                local cst = E.GetItemState(cand.itemID)
+                if (cst.skipCycles or 0) > 0 then
+                    cst.skipCycles = cst.skipCycles - 1
+                else
+                    picked = cand
+                    break
+                end
+            end
+            targetEntry = picked or enabled[E.scanIndex]
+        else
+            E.scanIndex = (E.scanIndex % #enabled) + 1
+            targetEntry = enabled[E.scanIndex]
+        end
     end
 
     local now = U.Now()

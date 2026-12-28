@@ -1147,6 +1147,12 @@ function Con.Refresh()
             if entry.tag and entry.tag ~= "" then
                 nameStr = nameStr .. " " .. U.Colors.tag .. entry.tag .. U.Colors.endc
             end
+            if entry.enabled and E.GetFloorDrift then
+                local _, drifting = E.GetFloorDrift(entry)
+                if drifting then
+                    nameStr = nameStr .. " " .. U.Colors.close .. "[!]" .. U.Colors.endc
+                end
+            end
             row.nameTxt:SetText(nameStr)
 
             local pctStr = (entry.maxPriceOverride and entry.maxPriceOverride > 0)
