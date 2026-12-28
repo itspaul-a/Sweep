@@ -31,6 +31,7 @@ local function FeedKindColor(kind)
     if kind == "BUY"  then return U.Colors.buy  end
     if kind == "POST" then return U.Colors.post end
     if kind == "NEAR" then return U.Colors.near end
+    if kind == "TUNE" then return U.Colors.gold end
     return U.Colors.textDim
 end
 
@@ -173,7 +174,7 @@ function Con.Build()
     -- ========================================================================
     -- ACTION + MODE TOGGLE ROW (horizontal toolbar)
     -- ========================================================================
-    local actionBtn = T.CreateButton(f, "Open Auction House", 344, 32, "busy")
+    local actionBtn = T.CreateButton(f, "Open Auction House", 310, 32, "busy")
     actionBtn:SetPoint("TOPLEFT", 14, -45)
     actionBtn.label:SetFont(T.FONT, 12, "")
     actionBtn:SetScript("OnClick", function() E.ActionClick() end)
@@ -198,24 +199,36 @@ function Con.Build()
     end)
     f.actionBtn = actionBtn
 
-    local releaseBtn = T.CreateButton(f, "Release", 76, 32, "red")
+    local releaseBtn = T.CreateButton(f, "Release", 68, 32, "red")
     releaseBtn:SetPoint("LEFT", actionBtn, "RIGHT", 6, 0)
     releaseBtn.label:SetFont(T.FONT, 11, "")
     releaseBtn:SetScript("OnClick", function() E.Release() end)
     f.releaseBtn = releaseBtn
 
     local actionSep = T.CreateDivider(f, true, 1)
-    actionSep:SetPoint("TOPLEFT", f, "TOPLEFT", 445, -47)
+    actionSep:SetPoint("TOPLEFT", f, "TOPLEFT", 404, -47)
     actionSep:SetHeight(28)
 
-    local modeW = 90
-    local modeGap = 5
+    local modeW = 80
+    local modeGap = 4
     f.btnAutoScan = T.CreateToggleButton(f, "AUTO-SCAN", modeW, 26)
-    f.btnAutoScan:SetPoint("TOPLEFT", 451, -48)
+    f.btnAutoScan:SetPoint("TOPLEFT", 410, -48)
     f.btnAutoScan:SetScript("OnClick", function() E.ToggleMode("autoScan") end)
 
+    f.btnSuggest = T.CreateToggleButton(f, "SUGGEST", modeW, 26)
+    f.btnSuggest:SetPoint("LEFT", f.btnAutoScan, "RIGHT", modeGap, 0)
+    f.btnSuggest:SetScript("OnClick", function() E.ToggleMode("suggest") end)
+    f.btnSuggest:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Suggest Mode (Auto-Scan + Auto-Tune)", 1.00, 0.84, 0.36)
+        GameTooltip:AddLine("Continuously scans and auto-applies ROI-driven maxPct suggestions.", 0.92, 0.88, 0.78, true)
+        GameTooltip:AddLine("Respects Target ROI %, hard cap (85%), and never overwrites fixed max prices.", 0.76, 0.70, 0.58, true)
+        GameTooltip:Show()
+    end)
+    f.btnSuggest:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     f.btnSkipScan = T.CreateToggleButton(f, "SKIP SCAN", modeW, 26)
-    f.btnSkipScan:SetPoint("LEFT", f.btnAutoScan, "RIGHT", modeGap, 0)
+    f.btnSkipScan:SetPoint("LEFT", f.btnSuggest, "RIGHT", modeGap, 0)
     f.btnSkipScan:SetScript("OnClick", function() E.ToggleMode("skipScan") end)
 
     f.btnLockOn = T.CreateToggleButton(f, "LOCK ON", modeW, 26)
@@ -1106,7 +1119,7 @@ function Con.Refresh()
     local now = U.Now()
 
     -- Status dot & bind hint
-    SetStatusDotColor(f.statusDot, E.ahOpen and C.db.modes.autoScan)
+    SetStatusDotColor(f.statusDot, E.ahOpen and (C.db.modes.autoScan or C.db.modes.suggest))
     local key = U.GetKeybindLabel("SWEEP_ACTION")
     f.bindHint:SetText(key and ("[" .. key .. "]") or "")
 
@@ -1154,6 +1167,7 @@ function Con.Refresh()
 
     -- Mode buttons
     f.btnAutoScan:SetActive(C.db.modes.autoScan)
+    if f.btnSuggest then f.btnSuggest:SetActive(C.db.modes.suggest) end
     f.btnSkipScan:SetActive(C.db.modes.skipScan)
     f.btnLockOn:SetActive(C.db.modes.lockOn)
     f.btnPost:SetActive(C.db.modes.post)

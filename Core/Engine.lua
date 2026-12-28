@@ -116,6 +116,7 @@ function E.GetItemState(itemID)
             checkCount = 0,
             buyCount = 0,
             lostCount = 0,
+            lastAutoTuneAt = 0,
             history = {},       -- array of { kind = "none"|"hit"|"near"|"close", cap = bool, height = 0..1 }
         }
         E.itemStates[itemID] = st
@@ -552,20 +553,68 @@ function E.OnThrottleUpdate()
     end
 end
 
+function E.ApplySuggestionToItem(entry, st, force)
+    if not entry or not entry.enabled then return false end
+    -- Never overwrite an explicit Fixed Max price override
+    if entry.maxPriceOverride and entry.maxPriceOverride > 0 then return false end
+    st = st or E.GetItemState(entry.itemID)
+    local now = U.Now()
+    if not force and st.lastAutoTuneAt and (now - st.lastAutoTuneAt) < 60 then
+        return false
+    end
+    local sug = C.ComputeSuggestedMaxPct(entry, st)
+    if not sug then return false end
+    local curPct = math.floor((tonumber(entry.maxPct) or C.db.defaults.maxPct or 75) + 0.5)
+    st.lastAutoTuneAt = now
+    if sug.suggestedPct ~= curPct then
+        entry.maxPct = sug.suggestedPct
+        E.AddFeed("TUNE", string.format("%s maxPct %d%% -> %d%% (%s)",
+            entry.name, curPct, sug.suggestedPct, sug.reason))
+        return true
+    end
+    return false
+end
+
+function E.RunSuggestPass(force)
+    local changed = 0
+    for _, entry in ipairs((C.db and C.db.watchlist) or {}) do
+        if entry.enabled and E.ApplySuggestionToItem(entry, E.GetItemState(entry.itemID), force) then
+            changed = changed + 1
+        end
+    end
+    if changed > 0 then
+        FireUpdate()
+    end
+    return changed
+end
+
 function E.SetMode(modeKey, value)
     if not C.db then return end
-    C.db.modes[modeKey] = value and true or false
-    if modeKey == "lockOn" and not value then
+    value = value and true or false
+    C.db.modes[modeKey] = value
+    if modeKey == "suggest" then
+        if value then
+            -- Suggest mode also turns on auto-scan and runs an immediate tune pass
+            C.db.modes.autoScan = true
+            local n = E.RunSuggestPass(true)
+            E.statusText = n > 0
+                and string.format("SUGGEST ON — auto-scanning & tuned %d item%s.", n, n == 1 and "" or "s")
+                or "SUGGEST ON — auto-scanning & tuning maxPct."
+        else
+            E.statusText = "SUGGEST paused."
+        end
+    elseif modeKey == "lockOn" and not value then
         E.lockItemID = nil
         E.lockAttempts = 0
-    end
-    if modeKey == "post" and value then
+    elseif modeKey == "post" and value then
         E.bagsDirty = true
-    end
-    if modeKey == "autoScan" and value and E.ahOpen and E.state == E.STATE_IDLE then
+    elseif modeKey == "autoScan" and value and E.ahOpen and E.state == E.STATE_IDLE then
         E.statusText = "Auto-scanning watchlist..."
-    elseif modeKey == "autoScan" and not value and E.state == E.STATE_IDLE then
-        E.statusText = "AUTO-SCAN paused."
+    elseif modeKey == "autoScan" and not value then
+        C.db.modes.suggest = false
+        if E.state == E.STATE_IDLE then
+            E.statusText = "AUTO-SCAN paused."
+        end
     end
     FireUpdate()
 end
@@ -766,6 +815,11 @@ function E.ProcessSearchResults(itemID, results)
 
     if eval.lowestPrice > 0 then
         C.RecordPriceSample(itemID, eval.lowestPrice, eval.totalQty, eval.underMaxQty)
+    end
+
+    -- Suggest mode: safely auto-apply ROI-driven maxPct after scans
+    if C.db and C.db.modes and C.db.modes.suggest and not C.db.modes.post then
+        E.ApplySuggestionToItem(entry, st, false)
     end
 
     local minQty = math.max(1, tonumber(entry.minQty) or C.db.defaults.minQty or 1)
@@ -1316,7 +1370,7 @@ function E.Tick()
         end
     end
 
-    if E.state == E.STATE_IDLE and C.db.modes.autoScan and not C.db.modes.post and now >= (E.deferAutoScanUntil or 0) then
+    if E.state == E.STATE_IDLE and (C.db.modes.autoScan or C.db.modes.suggest) and not C.db.modes.post and now >= (E.deferAutoScanUntil or 0) then
         local interval = tonumber(C.db.defaults.scanInterval) or 0.25
         if (now - E.lastScanSentAt) >= interval then
             E.SendNextScan()

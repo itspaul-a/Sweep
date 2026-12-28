@@ -7,6 +7,7 @@ local DEFAULT_DB = {
     version = 1,
     modes = {
         autoScan = true,
+        suggest = false,     -- auto-scan + auto-apply ROI-driven maxPct suggestions
         skipScan = false,
         lockOn = true,
         post = false,

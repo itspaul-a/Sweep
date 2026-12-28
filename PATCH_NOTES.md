@@ -4,6 +4,13 @@ All notable updates to the **Sweep** commodity sniper console for World of Warcr
 
 ---
 
+## 2026-12-27 — `SUGGEST` Mode Toolbar Toggle (Auto-Scan + Auto-Apply)
+- Added a **`SUGGEST`** mode toggle button directly next to **`AUTO-SCAN`** in the main console toolbar.
+- Enabling **`SUGGEST`** automatically turns on **`AUTO-SCAN`**, runs an immediate suggestion pass on enabled items, and safely auto-applies ROI-driven `maxPct` updates after scans (rate-limited to once every `60s` per item, logging `TUNE` entries in the Live Feed).
+- Hard guardrails remain enforced: respects **Target Min ROI %**, `suggestMinPct` (`40%`), `suggestHardMaxPct` (`85%`), and never overwrites items with an explicit Fixed Max price override.
+
+---
+
 ## 2026-12-27 — Suggest Mode (Conservative ROI-Driven `maxPct`)
 
 *Rollback tag created prior to this change: `v1.1.0-pre-suggest` (`a2559b5`).*
